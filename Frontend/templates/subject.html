@@ -48,21 +48,55 @@
             {% endif %}
 
             {% if active_tool == 'resources' %}
-            <section class="card">
-                <h2 class="card__title">Upload Course Material</h2>
-                <p class="text-muted mb-4">Add slides, PDFs, or other documents for this subject.</p>
-                <form class="upload-form" action="{{ url_for('subject_upload', slug=subject.slug) }}" method="post"
-                    enctype="multipart/form-data">
-                    <div class="form-field">
-                        <label class="form-label" for="subject-material">Material file</label>
-                        <input id="subject-material" type="file" name="material">
-                        <button class="button" type="submit">Upload</button>
+            <section class="card" id="drive-resources" data-drive-course="{{ subject.code }}" data-drive-course-id="{{ subject.id or '' }}" data-drive-term="{{ subject.term or 'General' }}">
+                <div style="display:flex;justify-content:space-between;gap:1rem;align-items:flex-start;flex-wrap:wrap;">
+                    <div>
+                        <h2 class="card__title">Course Resources (Google Drive)</h2>
+                        <p class="text-muted mb-4">Upload to your own Google Drive, import existing Drive files, and access them here by course.</p>
                     </div>
-                </form>
+                    <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;">
+                        <a class="button button--small button--ghost" href="{{ url_for('settings') }}#google-drive">Storage & Integrations</a>
+                        <button class="button button--small button--ghost" type="button" id="drive-sync-btn">Sync</button>
+                    </div>
+                </div>
+                {% if not google_drive_connected %}
+                <div class="empty-state" style="padding:1rem 0;">
+                    <p><strong>Google Drive is not connected.</strong></p>
+                    <p class="text-muted">Connect your Google account in Settings to store and manage course resources in your own Drive.</p>
+                    <a class="button" href="{{ url_for('settings') }}#google-drive">Connect Google Drive</a>
+                </div>
+                {% else %}
+                <div class="form-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:.75rem;margin-bottom:1rem;">
+                    <div class="form-field"><label class="form-label" for="drive-file">Upload file</label><input id="drive-file" type="file"></div>
+                    <div class="form-field"><label class="form-label" for="drive-category">Category</label>
+                        <select id="drive-category" class="form-input">
+                            {% for c in drive_categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+                        </select>
+                    </div>
+                    <div class="form-field"><label class="form-label" for="drive-academic-year">Academic year</label><input id="drive-academic-year" class="form-input" value="{{ subject.term or 'General' }}" placeholder="e.g. 2025/2026"></div>
+                    <div class="form-field"><label class="form-label" for="drive-semester">Semester</label><input id="drive-semester" class="form-input" value="General" placeholder="e.g. Semester 1"></div>
+                </div>
+                <div class="form-field" style="margin-bottom:.75rem;"><label class="form-label" for="drive-description">Description (optional)</label><input id="drive-description" class="form-input" placeholder="Short note about this resource"></div>
+                <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin-bottom:1rem;">
+                    <button class="button" type="button" id="drive-upload-btn">Upload to Drive</button>
+                    <button class="button button--ghost" type="button" id="drive-import-btn">Import from Google Drive</button>
+                    <span id="drive-status" class="text-muted" aria-live="polite"></span>
+                </div>
+                <div id="drive-progress" class="text-muted" style="display:none;margin-bottom:.75rem;">Uploading…</div>
+
+                <div class="form-grid" style="display:grid;grid-template-columns:2fr 1fr 1fr;gap:.75rem;margin:1rem 0;">
+                    <input id="drive-search" class="form-input" placeholder="Search resources by name, description, course">
+                    <select id="drive-filter-category" class="form-input"><option value="">All categories</option>{% for c in drive_categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select>
+                    <select id="drive-filter-semester" class="form-input"><option value="">All semesters</option></select>
+                </div>
+                <div id="drive-resource-list" class="material-list" aria-live="polite"></div>
+                <p id="drive-empty" class="text-muted" style="display:none;">No Drive resources for this course yet.</p>
+                {% endif %}
             </section>
 
             <section class="card">
-                <h2 class="card__title">Course Materials</h2>
+                <h2 class="card__title">Legacy Shared Materials</h2>
+                <p class="text-muted mb-4">Existing files uploaded before Google Drive integration remain available here.</p>
                 {% if preview_file %}
                 <div class="material-viewer" aria-label="Previewing {{ preview_file.filename }}">
                     <div class="material-viewer__header">
@@ -91,10 +125,8 @@
                     <li class="material-list__item">
                         <span class="material-list__name">{{ m.filename }}</span>
                         <span class="material-list__meta">shared by {{ user_name(m.uploader_id) }}</span>
-                        {% set material_extension = m.filename.rsplit('.', 1)[-1].lower() if '.' in m.filename else ''
-                        %}
-                        {% if material_extension in ['pdf', 'txt', 'md', 'markdown', 'csv', 'png', 'jpg', 'jpeg', 'gif',
-                        'webp', 'mp4', 'webm'] %}
+                        {% set material_extension = m.filename.rsplit('.', 1)[-1].lower() if '.' in m.filename else '' %}
+                        {% if material_extension in ['pdf', 'txt', 'md', 'markdown', 'csv', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'mp4', 'webm'] %}
                         <a class="button button--small button--ghost"
                             href="{{ url_for('subject', slug=subject.slug, tool='resources', view=m.filename) }}">Open</a>
                         {% endif %}
@@ -104,9 +136,11 @@
                     {% endfor %}
                 </ul>
                 {% else %}
-                <p class="text-muted">No materials uploaded yet. Upload slides or documents above.</p>
+                <p class="text-muted">No legacy materials uploaded yet.</p>
                 {% endif %}
             </section>
+            <script src="{{ url_for('static', filename='js/drive_resources.js') }}"></script>
+            <script>window.__DRIVE_CONFIG__ = {{ {'connected': google_drive_connected, 'configured': google_drive_configured, 'pickerApiKey': google_drive_picker_key, 'clientId': google_client_id, 'appId': google_drive_app_id, 'scope': google_drive_scope} | tojson }};</script>
             {% endif %}
 
             {% if active_tool == 'collab' %}
