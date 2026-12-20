@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+
+{% block title %}Practice question ? Agents ? Study Planner{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/examintel.css') }}">
+{% endblock %}
+
+{% block main %}
+<div class="ei-page">
+    <div class="ei-crumbs">
+        <a href="{{ url_for('examintel.home') }}">Agents</a><span>/</span>
+        <a href="{{ url_for('examintel.workspace', workspace_id=workspace.id) }}">{{ workspace.title }}</a><span>/</span>
+        <a href="{{ url_for('examintel.questions', workspace_id=workspace.id) }}">Practice</a><span>/</span>
+        <span>Question</span>
+    </div>
+
+    <div class="ei-toolbar">
+        <div>
+            <h1 class="ei-toolbar__title">Answer &amp; feedback</h1>
+            <span class="ei-toolbar__meta">Marked against a rubric ? automated educational feedback, not an official grade.</span>
+        </div>
+        <div class="ei-toolbar__actions">
+            <a class="ei-btn ei-btn--ghost ei-btn--sm" href="{{ url_for('examintel.questions', workspace_id=workspace.id) }}">? All questions</a>
+        </div>
+    </div>
+
+    <div class="ei-split">
+        <div class="ei-stack">
+            <section class="ei-card" aria-labelledby="ei-q-title">
+                <div class="ei-card__head">
+                    <div class="ei-inline">
+                        <span class="ei-badge">{{ question.qtype }}</span>
+                        <span class="ei-badge ei-badge--consider">{{ question.difficulty }}</span>
+                        {% if question.topic_name %}<span class="ei-tag">{{ question.topic_name }}</span>{% endif %}
+                    </div>
+                    <span class="ei-small ei-muted">{{ question.marks }} marks ? {{ question.time_minutes }} min</span>
+                </div>
+                <div class="ei-card__body">
+                    <p class="ei-prose" id="ei-q-title" style="font-size:var(--text-h3)">{{ question.prompt }}</p>
+                    {% if question.objective %}<p class="ei-hint">Objective: {{ question.objective }}</p>{% endif %}
+                    <hr class="ei-divider">
+                    <h3 class="ei-label">Marking rubric</h3>
+                    <ul class="ei-list">
+                        {% for point in question.rubric|fromjson %}<li class="ei-list__item">{{ point }}</li>{% endfor %}
+                    </ul>
+                    {% set sources = question.sources|fromjson %}
+                    {% if sources %}
+                    <h3 class="ei-label" style="margin-top:var(--space-4)">Based on your sources</h3>
+                    <div class="ei-inline">{% for src in sources %}<span class="ei-tag">{{ src }}</span>{% endfor %}</div>
+                    {% endif %}
+                </div>
+            </section>
+
+            <section class="ei-card" aria-labelledby="ei-answer-title">
+                <div class="ei-card__head"><h2 class="ei-card__title" id="ei-answer-title">Your answer</h2></div>
+                <div class="ei-card__body">
+                    <form class="ei-form" method="post" action="{{ url_for('examintel.question_detail', question_id=question.id) }}">
+                        <div class="ei-field">
+                            <label class="ei-label" for="ei-answer">Write your answer</label>
+                            <textarea class="ei-textarea ei-textarea--tall" id="ei-answer" name="answer"
+                                maxlength="12000" placeholder="Structure your answer around the rubric points?">{{ answer }}</textarea>
+                        </div>
+                        <label class="ei-inline ei-small">
+                            <input type="checkbox" name="use_ai" value="1" {{ 'checked' if ai_status.available else 'disabled' }}>
+                            Add AI explanation of the feedback
+                        </label>
+                        {% if not ai_status.available %}<span class="ei-hint">AI explanations are off: {{ ai_status.reason }}</span>{% endif %}
+                        <div class="ei-form__actions"><button class="ei-btn ei-btn--primary" type="submit">Submit for grading</button></div>
+                    </form>
+                </div>
+            </section>
+
+            {% if feedback %}
+            <section class="ei-card" aria-labelledby="ei-fb-title">
+                <div class="ei-card__head">
+                    <h2 class="ei-card__title" id="ei-fb-title">Feedback</h2>
+                    <span class="ei-inline">
+                        {% if feedback.ai_explanation %}<span class="ei-badge ei-badge--consider">AI explained</span>{% endif %}
+                        <strong class="ei-score__value">{{ feedback.score }}/{{ feedback.max_score }}</strong>
+                    </span>
+                </div>
+                <div class="ei-card__body">
+                    <div class="ei-meter">
+                        <div class="ei-meter__fill" style="display:block;width:{{ ((feedback.score / feedback.max_score) * 100)|round|int }}%"></div>
+                    </div>
+                    <div class="ei-grid ei-grid--3" style="margin-top:var(--space-4)">
+                        <div><h3 class="ei-label">Covered</h3><ul class="ei-list">{% for c in feedback.correct %}<li class="ei-list__item">{{ c }}</li>{% endfor %}</ul></div>
+                        <div><h3 class="ei-label">Missed</h3><ul class="ei-list">{% for c in feedback.missing %}<li class="ei-list__item">{{ c }}</li>{% endfor %}</ul></div>
+                        <div><h3 class="ei-label">Incorrect</h3><ul class="ei-list">{% for c in feedback.incorrect %}<li class="ei-list__item">{{ c }}</li>{% endfor %}</ul></div>
+                    </div>
+                    <h3 class="ei-label" style="margin-top:var(--space-4)">Next steps</h3>
+                    <ul class="ei-list">{% for tip in feedback.improvements %}<li class="ei-list__item">{{ tip }}</li>{% endfor %}</ul>
+                    {% if question.model_answer %}
+                    <details class="ei-acc" style="margin-top:var(--space-4)">
+                        <summary>Model answer</summary><div class="ei-acc__body ei-prose">{{ question.model_answer }}</div>
+                    </details>
+                    {% endif %}
+                    <p class="ei-hint" style="margin-top:var(--space-3)">{{ feedback.note }}</p>
+                </div>
+            </section>
+            {% endif %}
+        </div>
+
+        <aside class="ei-stack">
+            <section class="ei-card" aria-labelledby="ei-history-title">
+                <div class="ei-card__head"><h2 class="ei-card__title" id="ei-history-title">Attempt history</h2></div>
+                <div class="ei-card__body">
+                    {% if attempts %}
+                    <div class="ei-stack">
+                        {% for a in attempts %}
+                        <div class="ei-inline ei-small">
+                            <strong>{{ a.score }}/{{ a.max_score }}</strong>
+                            <span class="ei-muted">{{ a.created_at[:16]|replace('T', ' ') }}</span>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    {% else %}<p class="ei-muted ei-small">No attempts yet. Your first submission will appear here.</p>{% endif %}
+                </div>
+            </section>
+            <details class="ei-disclosure">
+                <summary>How grading works</summary>
+                <div class="ei-disclosure__body">
+                    Each rubric point is matched against your answer by exact phrase or word overlap. Partial credit is awarded per point.
+                    An AI provider may add explanations, but it can never change the mark. This is practice feedback, not a lecturer's grade.
+                </div>
+            </details>
+        </aside>
+    </div>
+</div>
+{% endblock %}
+

@@ -26,6 +26,7 @@ from flask import (
     render_template,
     request,
     session,
+    stream_with_context,
     url_for,
 )
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -38,16 +39,21 @@ import courses as courses_mod
 import db
 import storage
 import google_auth
+import google_drive
 import planner
 import stats
 import ai as ai_pkg
 import ai_gateway as ai_gateway_pkg
 import collaboration as collab_pkg
 import stash as stash_pkg
+import examintel as examintel_pkg
 from ai_gateway.config import is_admin_email
 
 # Ensure tables and any lightweight migrations (e.g. notify_digest) exist.
 db.init_db()
+
+# ExamIntel (the Agents section) owns its own ei_* tables in the same DB.
+examintel_pkg.init_tables()
 
 # ---------------------------------------------------------------------------
 # Login brute-force protection (in-memory, single-process)
@@ -131,6 +137,21 @@ app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "study-planner-dev-secre
 # to templates as a global so call sites can't drift into inline url_for.
 app.jinja_env.globals["course_url"] = courses_mod.course_url
 
+# ExamIntel stores small JSON payloads (evidence lists, rubrics, plans) in TEXT
+# columns. This filter keeps the templates declarative instead of sprinkling
+# json.loads calls through the routes.
+def _fromjson_filter(value):
+    if value is None or value == "":
+        return []
+    if isinstance(value, (list, dict)):
+        return value
+    try:
+        return json.loads(value)
+    except (TypeError, ValueError):
+        return []
+
+app.jinja_env.filters["fromjson"] = _fromjson_filter
+
 # Register the AI Learning Hub API blueprint.
 app.register_blueprint(ai_pkg.get_ai_blueprint())
 
@@ -154,6 +175,13 @@ for _bp in stash_pkg.get_stash_blueprints():
     app.register_blueprint(_bp)
 if os.environ.get("STASH_DISABLE_WORKER", "").lower() not in {"1", "true", "yes"}:
     stash_pkg.ensure_worker()
+
+# Register the ExamIntel "Agents" section (pages + JSON API) and start its
+# analysis worker, unless explicitly disabled (tests, single-shot workers).
+for _bp in examintel_pkg.get_blueprints():
+    app.register_blueprint(_bp)
+if os.environ.get("EXAMINTEL_DISABLE_WORKER", "").lower() not in {"1", "true", "yes"}:
+    examintel_pkg.ensure_worker()
 
 # ---------------------------------------------------------------------------
 # AI assistant quick-start affordances (shared by the floating launcher drawer
@@ -638,6 +666,37 @@ def oauth_google_start():
     return redirect(url)
 
 
+
+def _drive_courses_for_user(user_id):
+    rows = courses_mod.get_user_courses(user_id)
+    return rows
+
+
+@app.get("/oauth/google-drive/start")
+@login_required
+def oauth_google_drive_start():
+    """Start Google Drive OAuth (connects Drive to the signed-in user)."""
+    if not google_drive.configured():
+        flash("Google Drive isn't configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in environment settings.", "error")
+        return redirect(url_for("settings"))
+    if not google_drive.client_secret():
+        # drive.file + offline refresh requires confidential web client
+        flash("Google Drive connection requires a Google OAuth client secret (web app client).", "error")
+        return redirect(url_for("settings"))
+    state = google_drive.new_state()
+    verifier = google_drive.new_code_verifier()
+    session["gdrive_state"] = state
+    session["gdrive_verifier"] = verifier
+    session["gdrive_user_id"] = current_user()["id"]
+    url = google_drive.build_auth_url(
+        client_id_value=google_drive.client_id(),
+        redirect_uri_value=google_drive.redirect_uri(request.url_root),
+        state=state,
+        code_verifier=verifier,
+        login_hint=(current_user() or {}).get("email"),
+    )
+    return redirect(url)
+
 @app.get("/oauth/google/callback")
 def oauth_google_callback():
     """Handle Google's redirect; verify, link-or-create, and sign in."""
@@ -773,6 +832,11 @@ def settings():
     """Render the account settings surface and its persisted preferences."""
     user = current_user()
     ai_connections = db.get_ai_connections(user["id"])
+    drive_conn = None
+    try:
+        drive_conn = google_drive.get_connection_masked(user["id"])
+    except Exception:
+        drive_conn = None
     return render_template(
         "settings.html",
         user=user,
@@ -785,6 +849,11 @@ def settings():
         google_secret_set=bool(get_google_client_secret()),
         google_env_configured=google_configured_via_env(),
         google_redirect_uri=google_auth.redirect_uri(request.url_root),
+        google_drive_configured=google_drive.configured(),
+        google_drive_redirect_uri=google_drive.redirect_uri(request.url_root),
+        google_drive_connection=drive_conn,
+        google_drive_picker_key=google_drive.picker_api_key(),
+        google_drive_scopes=" ".join(google_drive.SCOPES),
         user_has_password=bool(user.get("password")),
     )
 
@@ -1479,6 +1548,360 @@ def _home_checkpoints(user, deadline_list, task_list):
     }
 
 
+
+@app.get("/oauth/google-drive/callback")
+@login_required
+def oauth_google_drive_callback():
+    if request.args.get("error"):
+        flash("Google Drive connection was cancelled.", "error")
+        return redirect(url_for("settings"))
+    expected_state = session.pop("gdrive_state", None)
+    verifier = session.pop("gdrive_verifier", None)
+    expected_user = session.pop("gdrive_user_id", None)
+    state = request.args.get("state", "")
+    if not expected_state or not verifier or not expected_user or not hmac.compare_digest(expected_state, state):
+        flash("The Google Drive connection request was invalid or expired. Please try again.", "error")
+        return redirect(url_for("settings"))
+    user = current_user()
+    if not user or user["id"] != expected_user:
+        flash("For your security, please sign in and try connecting Google Drive again.", "error")
+        return redirect(url_for("login"))
+    if not google_drive.configured():
+        flash("Google Drive isn't configured on this server.", "error")
+        return redirect(url_for("settings"))
+    code = request.args.get("code", "")
+    redirect_uri_value = google_drive.redirect_uri(request.url_root)
+    try:
+        token = google_drive.exchange_code(code=code, redirect_uri_value=redirect_uri_value, code_verifier=verifier)
+        access_token = token.get("access_token")
+        if not access_token:
+            raise google_drive.DriveError("Google did not return an access token.")
+        userinfo = google_drive.fetch_userinfo(access_token)
+        email = (userinfo.get("email") or "").strip().lower()
+        sub = (userinfo.get("sub") or "").strip()
+        if not sub:
+            raise google_drive.DriveError("Google account identity could not be verified.")
+        refresh_token = token.get("refresh_token")
+        existing = google_drive.get_connection(user["id"])
+        if not refresh_token and not (existing and existing.get("encrypted_refresh_token")):
+            flash("Google did not provide a reusable Drive authorization. Please remove app access in your Google Account and connect again.", "error")
+            return redirect(url_for("settings"))
+        expires_in = int(token.get("expires_in") or 3600)
+        google_drive.upsert_connection(
+            user["id"],
+            google_account_id=sub,
+            google_email=email,
+            refresh_token=refresh_token,
+            access_token_expiry=int(time.time()) + max(60, expires_in - 60),
+            scopes=token.get("scope") or " ".join(google_drive.SCOPES),
+            status="connected",
+        )
+        # Ensure root folder exists (idempotent)
+        access = google_drive.get_access_token(user["id"])
+        google_drive.ensure_root_folder(user["id"], access)
+        google_drive.ensure_sync_state(user["id"], google_drive.get_connection(user["id"])["id"])
+        db.log_audit(user["id"], "google_drive_connected", email)
+        flash("Google Drive connected. Your Study Planner folder is ready.", "success")
+    except google_drive.DriveError as exc:
+        db.log_audit(user["id"], "google_drive_connect_failed", str(exc)[:200])
+        flash(str(exc), "error")
+    except Exception as exc:
+        db.log_audit(user["id"], "google_drive_connect_failed", "unexpected")
+        flash("Could not connect Google Drive. Please try again.", "error")
+    return redirect(url_for("settings"))
+
+
+@app.post("/settings/google-drive/disconnect")
+@login_required
+def google_drive_disconnect():
+    user = current_user()
+    try:
+        google_drive.disconnect_connection(user["id"], revoke=True)
+        db.log_audit(user["id"], "google_drive_disconnected")
+        flash("Google Drive disconnected. Files already in your Google Drive were not deleted.", "success")
+    except Exception:
+        flash("Could not disconnect Google Drive cleanly. Please try again.", "error")
+    return redirect(url_for("settings"))
+
+
+@app.post("/settings/google-drive/sync")
+@login_required
+def google_drive_sync_now():
+    user = current_user()
+    try:
+        result = google_drive.sync_resources(user["id"])
+        db.log_audit(user["id"], "google_drive_sync", json.dumps({"changes": result.get("changes_seen", 0), "tracked": result.get("tracked", 0)}))
+        flash(f"Google Drive synced. {result.get('tracked', 0)} tracked resources checked.", "success")
+    except google_drive.DriveError as exc:
+        flash(str(exc), "error")
+    except Exception:
+        flash("Could not sync Google Drive right now.", "error")
+    return redirect(url_for("settings"))
+
+
+@app.post("/settings/google-drive/ensure-folders")
+@login_required
+def google_drive_ensure_folders():
+    user = current_user()
+    try:
+        access = google_drive.get_access_token(user["id"])
+        google_drive.ensure_root_folder(user["id"], access)
+        ensured = google_drive.ensure_course_structure_for_user(user["id"], access, _drive_courses_for_user(user["id"]))
+        db.log_audit(user["id"], "google_drive_folders_ensured", str(len(ensured)))
+        flash("Course folders are ready in Google Drive.", "success")
+    except google_drive.DriveError as exc:
+        flash(str(exc), "error")
+    except Exception:
+        flash("Could not create Drive folders right now.", "error")
+    return redirect(url_for("settings"))
+
+
+def _drive_course_or_404(user_id, course_code):
+    for c in courses_mod.get_user_courses(user_id):
+        if (c.get("code") or "").strip().lower() == (course_code or "").strip().lower() or str(c.get("id")) == str(course_code):
+            return c
+    return None
+
+
+def _drive_auth_guard(user_id):
+    conn = google_drive.get_connection(user_id)
+    if not conn or conn.get("status") == "disconnected":
+        return None, ("Google Drive is not connected.", 400)
+    return conn, None
+
+
+@app.get("/api/drive/status")
+@login_required
+def api_drive_status():
+    user = current_user()
+    return jsonify({"ok": True, "configured": google_drive.configured(), "connection": google_drive.get_connection_masked(user["id"])})
+
+
+@app.get("/api/drive/picker-token")
+@login_required
+def api_drive_picker_token():
+    user = current_user()
+    conn, err = _drive_auth_guard(user["id"])
+    if err:
+        return jsonify({"ok": False, "error": err[0]}), err[1]
+    try:
+        token = google_drive.get_access_token(user["id"])
+        # return short-lived access token for Picker only; never refresh token
+        return jsonify({"ok": True, "access_token": token, "expires_in": 300})
+    except google_drive.DriveError as exc:
+        code = 401 if exc.reauth else 400
+        return jsonify({"ok": False, "error": str(exc), "reauth": exc.reauth}), code
+
+
+@app.get("/api/drive/resources")
+@login_required
+def api_drive_resources():
+    user = current_user()
+    conn, err = _drive_auth_guard(user["id"])
+    if err:
+        return jsonify({"ok": False, "error": err[0], "resources": []}), err[1]
+    try:
+        items = google_drive.list_resources(
+            user["id"],
+            course_code=(request.args.get("course_code") or "").strip() or None,
+            semester=(request.args.get("semester") or "").strip() or None,
+            category=(request.args.get("category") or "").strip() or None,
+            q=(request.args.get("q") or "").strip() or None,
+            limit=request.args.get("limit", 200),
+            offset=request.args.get("offset", 0),
+        )
+        return jsonify({"ok": True, "resources": items})
+    except google_drive.DriveError as exc:
+        code = 401 if exc.reauth else 400
+        return jsonify({"ok": False, "error": str(exc), "reauth": exc.reauth}), code
+
+
+@app.post("/api/drive/upload")
+@login_required
+def api_drive_upload():
+    user = current_user()
+    conn, err = _drive_auth_guard(user["id"])
+    if err:
+        return jsonify({"ok": False, "error": err[0]}), err[1]
+    file = request.files.get("file")
+    if not file or not file.filename:
+        return jsonify({"ok": False, "error": "Choose a file to upload."}), 400
+    course_code = (request.form.get("course_code") or "").strip()
+    course = _drive_course_or_404(user["id"], course_code)
+    if not course:
+        return jsonify({"ok": False, "error": "Select a valid course."}), 400
+    category = (request.form.get("category") or "Other Resources").strip()
+    if category not in google_drive.RESOURCE_CATEGORIES:
+        return jsonify({"ok": False, "error": "Select a valid category."}), 400
+    try:
+        res = google_drive.upload_resource(
+            user["id"], course=course, file_storage=file,
+            category=category,
+            description=(request.form.get("description") or "").strip(),
+            academic_year=(request.form.get("academic_year") or course.get("term") or "General").strip(),
+            semester=(request.form.get("semester") or "General").strip(),
+        )
+        db.log_audit(user["id"], "drive_upload", json.dumps({"resource_id": res["id"], "course": course.get("code"), "name": res.get("title")})[:500])
+        return jsonify({"ok": True, "resource": google_drive._resource_row_to_dict(res)})
+    except google_drive.DriveError as exc:
+        code = 401 if exc.reauth else 400
+        return jsonify({"ok": False, "error": str(exc), "reauth": exc.reauth}), code
+    except Exception:
+        return jsonify({"ok": False, "error": "Upload failed. Please try again."}), 500
+
+
+@app.post("/api/drive/import")
+@login_required
+def api_drive_import():
+    user = current_user()
+    conn, err = _drive_auth_guard(user["id"])
+    if err:
+        return jsonify({"ok": False, "error": err[0]}), err[1]
+    payload = request.get_json(silent=True) or {}
+    course = _drive_course_or_404(user["id"], (payload.get("course_code") or "").strip())
+    if not course:
+        return jsonify({"ok": False, "error": "Select a valid course."}), 400
+    google_file_id = (payload.get("google_file_id") or "").strip()
+    if not google_file_id:
+        return jsonify({"ok": False, "error": "Missing Google Drive file."}), 400
+    category = (payload.get("category") or "Other Resources").strip()
+    if category not in google_drive.RESOURCE_CATEGORIES:
+        return jsonify({"ok": False, "error": "Select a valid category."}), 400
+    try:
+        res = google_drive.import_resource(
+            user["id"], course=course, google_file_id=google_file_id, category=category,
+            description=(payload.get("description") or "").strip(),
+            academic_year=(payload.get("academic_year") or course.get("term") or "General").strip(),
+            semester=(payload.get("semester") or "General").strip(),
+        )
+        db.log_audit(user["id"], "drive_import", json.dumps({"resource_id": res["id"], "file_id": google_file_id})[:500])
+        return jsonify({"ok": True, "resource": google_drive._resource_row_to_dict(res)})
+    except google_drive.DriveError as exc:
+        code = 401 if exc.reauth else 400
+        return jsonify({"ok": False, "error": str(exc), "reauth": exc.reauth}), code
+
+
+@app.post("/api/drive/resources/<resource_id>/rename")
+@login_required
+def api_drive_rename(resource_id):
+    user = current_user()
+    payload = request.get_json(silent=True) or {}
+    title = (payload.get("title") or "").strip()
+    if not title:
+        return jsonify({"ok": False, "error": "Title is required."}), 400
+    try:
+        res = google_drive.rename_resource(user["id"], resource_id, title=title)
+        db.log_audit(user["id"], "drive_rename", resource_id)
+        return jsonify({"ok": True, "resource": google_drive._resource_row_to_dict(res)})
+    except google_drive.DriveError as exc:
+        code = 401 if exc.reauth else 400
+        return jsonify({"ok": False, "error": str(exc)}), code
+
+
+@app.post("/api/drive/resources/<resource_id>/move")
+@login_required
+def api_drive_move(resource_id):
+    user = current_user()
+    payload = request.get_json(silent=True) or {}
+    course = _drive_course_or_404(user["id"], (payload.get("course_code") or "").strip())
+    if not course:
+        return jsonify({"ok": False, "error": "Select a valid course."}), 400
+    category = (payload.get("category") or "Other Resources").strip()
+    if category not in google_drive.RESOURCE_CATEGORIES:
+        return jsonify({"ok": False, "error": "Select a valid category."}), 400
+    try:
+        res = google_drive.move_resource(user["id"], resource_id, course=course, category=category, academic_year=(payload.get("academic_year") or course.get("term") or "General").strip(), semester=(payload.get("semester") or "General").strip())
+        db.log_audit(user["id"], "drive_move", resource_id)
+        return jsonify({"ok": True, "resource": google_drive._resource_row_to_dict(res)})
+    except google_drive.DriveError as exc:
+        code = 401 if exc.reauth else 400
+        return jsonify({"ok": False, "error": str(exc)}), code
+
+
+@app.post("/api/drive/resources/<resource_id>/remove")
+@login_required
+def api_drive_remove_reference(resource_id):
+    user = current_user()
+    try:
+        google_drive.remove_resource_reference(user["id"], resource_id)
+        db.log_audit(user["id"], "drive_remove_reference", resource_id)
+        return jsonify({"ok": True})
+    except google_drive.DriveError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@app.post("/api/drive/resources/<resource_id>/delete")
+@login_required
+def api_drive_delete_resource(resource_id):
+    user = current_user()
+    # explicit confirmation must be provided
+    payload = request.get_json(silent=True) or {}
+    if (payload.get("confirm") or "").strip().upper() != "DELETE":
+        return jsonify({"ok": False, "error": "Type DELETE to confirm permanent Google Drive deletion."}), 400
+    try:
+        google_drive.delete_resource_from_drive(user["id"], resource_id)
+        db.log_audit(user["id"], "drive_delete_file", resource_id)
+        return jsonify({"ok": True})
+    except google_drive.DriveError as exc:
+        code = 401 if exc.reauth else 400
+        return jsonify({"ok": False, "error": str(exc)}), code
+
+
+@app.get("/api/drive/resources/<resource_id>/preview")
+@login_required
+def api_drive_preview(resource_id):
+    user = current_user()
+    try:
+        result = google_drive.preview_resource(user["id"], resource_id)
+        if result.get("kind") == "link":
+            return jsonify({"ok": True, "kind": "link", "url": result.get("url")})
+        # proxy bytes
+        access = google_drive.get_access_token(user["id"])
+        row = google_drive.get_resource(user["id"], resource_id)
+        meta = result.get("meta") or {}
+        mime = result.get("mime_type") or meta.get("mimeType") or "application/octet-stream"
+        # stream proxied content (authorized)
+        resp = google_drive.drive_download(row["google_file_id"], access)
+        def generate():
+            for chunk in resp.iter_content(chunk_size=65536):
+                if chunk:
+                    yield chunk
+        return Response(stream_with_context(generate()), mimetype=mime, headers={"Content-Disposition": f"inline; filename=\"{(result.get('name') or 'file').replace('\"','')}\""})
+    except google_drive.DriveError as exc:
+        code = 401 if exc.reauth else 400
+        return jsonify({"ok": False, "error": str(exc)}), code
+
+
+@app.get("/api/drive/resources/<resource_id>/download")
+@login_required
+def api_drive_download(resource_id):
+    user = current_user()
+    try:
+        result = google_drive.download_resource(user["id"], resource_id)
+        if result.get("kind") == "bytes":
+            return Response(result["content"], mimetype=result.get("mime_type") or "application/octet-stream", headers={"Content-Disposition": f"attachment; filename=\"{result.get('filename','download').replace('\"','')}\""})
+        resp = result["response"]
+        def generate():
+            for chunk in resp.iter_content(chunk_size=65536):
+                if chunk:
+                    yield chunk
+        return Response(stream_with_context(generate()), mimetype=result.get("mime_type") or "application/octet-stream", headers={"Content-Disposition": f"attachment; filename=\"{(result.get('filename') or 'download').replace('\"','')}\""})
+    except google_drive.DriveError as exc:
+        code = 401 if exc.reauth else 400
+        return jsonify({"ok": False, "error": str(exc)}), code
+
+
+@app.post("/api/drive/sync")
+@login_required
+def api_drive_sync():
+    user = current_user()
+    try:
+        result = google_drive.sync_resources(user["id"])
+        return jsonify(result)
+    except google_drive.DriveError as exc:
+        code = 401 if exc.reauth else 400
+        return jsonify({"ok": False, "error": str(exc), "reauth": exc.reauth}), code
+
 @app.get("/subject/<slug>")
 @login_required
 def subject(slug):
@@ -1537,6 +1960,11 @@ def subject(slug):
         if course_id else []
     )
 
+    drive_conn = None
+    try:
+        drive_conn = google_drive.get_connection_masked(user["id"]) if user else None
+    except Exception:
+        drive_conn = None
     return render_template(
         "subject.html",
         active_tool=tool,
@@ -1558,6 +1986,12 @@ def subject(slug):
         calendar_events=course_events,
         preview_file=preview_file,
         preview_extension=preview_extension,
+        google_drive_connected=bool(drive_conn and drive_conn.get("connected")),
+        google_drive_configured=google_drive.configured(),
+        drive_categories=google_drive.RESOURCE_CATEGORIES,
+        google_drive_picker_key=google_drive.picker_api_key(),
+        google_drive_app_id=(os.environ.get("GOOGLE_APP_ID") or google_drive.client_id().split('-')[0] if google_drive.client_id() else ""),
+        google_drive_scope="https://www.googleapis.com/auth/drive.file",
     )
 
 

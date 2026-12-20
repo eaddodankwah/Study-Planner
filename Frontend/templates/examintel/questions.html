@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+
+{% block title %}Practice questions · {{ workspace.title }} · Agents — Study Planner{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/examintel.css') }}">
+{% endblock %}
+
+{% block main %}
+<div class="ei-page">
+    <div class="ei-crumbs">
+        <a href="{{ url_for('examintel.home') }}">Agents</a><span>/</span>
+        <a href="{{ url_for('examintel.workspace', workspace_id=workspace.id) }}">{{ workspace.title }}</a><span>/</span>
+        <span>Practice</span>
+    </div>
+
+    <div class="ei-toolbar">
+        <div>
+            <h1 class="ei-toolbar__title">Practice questions</h1>
+            <span class="ei-toolbar__meta">Original questions drafted from your evidence — with a model answer and rubric.</span>
+        </div>
+        <div class="ei-toolbar__actions">
+            <a class="ei-btn ei-btn--ghost ei-btn--sm" href="{{ url_for('examintel.forecast', workspace_id=workspace.id) }}">← Forecast</a>
+            <a class="ei-btn ei-btn--ghost ei-btn--sm" href="{{ url_for('examintel.revision', workspace_id=workspace.id) }}">Revision plan →</a>
+        </div>
+    </div>
+
+    {% set active_tab = 'questions' %}{% include 'examintel/_wsnav.html' %}
+
+    {% if not ai_status.available %}
+    <div class="ei-notice ei-notice--info">
+        <span class="ei-notice__icon" aria-hidden="true">i</span>
+        <div><strong>Question generation needs an AI provider.</strong> {{ ai_status.reason }} Deterministic analysis, forecasting and grading remain available.</div>
+    </div>
+    {% endif %}
+
+    <section class="ei-card" aria-labelledby="ei-gen-title">
+        <div class="ei-card__head">
+            <h2 class="ei-card__title" id="ei-gen-title">Generate a practice set</h2>
+            <span class="ei-hint">Replaces the current generated set for this workspace</span>
+        </div>
+        <div class="ei-card__body">
+            <form class="ei-form" method="post" action="{{ url_for('examintel.questions', workspace_id=workspace.id) }}">
+                <div class="ei-form__row">
+                    <div class="ei-field">
+                        <label class="ei-label" for="ei-count">Number of questions</label>
+                        <select class="ei-select" id="ei-count" name="count">
+                            {% for n in [3, 5, 8, 10] %}<option value="{{ n }}" {{ 'selected' if n == 5 else '' }}>{{ n }}</option>{% endfor %}
+                        </select>
+                    </div>
+                    <div class="ei-field">
+                        <label class="ei-label" for="ei-diff">Difficulty</label>
+                        <select class="ei-select" id="ei-diff" name="difficulty">
+                            <option value="easy">Easy</option><option value="medium" selected>Medium</option><option value="hard">Hard</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="ei-form__row">
+                    <div class="ei-field">
+                        <label class="ei-label" for="ei-type">Question type</label>
+                        <select class="ei-select" id="ei-type" name="qtype">
+                            <option value="mixed" selected>Mixed (from priority topics)</option>
+                            <option value="essay">Essay</option><option value="structured">Structured</option>
+                            <option value="numerical">Numerical</option><option value="mcq">Multiple choice</option>
+                            <option value="programming">Programming</option>
+                        </select>
+                    </div>
+                    <div class="ei-field">
+                        <label class="ei-label" for="ei-topic">Focus topic <span class="ei-hint">(optional)</span></label>
+                        <select class="ei-select" id="ei-topic" name="topic">
+                            <option value="">Use forecast priorities</option>
+                            {% for item in priority_topics %}<option value="{{ item.topic_name }}">{{ item.topic_name }} (priority #{{ item.rank }})</option>{% endfor %}
+                            {% for topic in topics %}<option value="{{ topic.name }}">{{ topic.name }}</option>{% endfor %}
+                        </select>
+                    </div>
+                </div>
+                <div class="ei-form__actions">
+                    <button class="ei-btn ei-btn--primary" type="submit" {{ 'disabled' if not ai_status.available else '' }}>Generate questions</button>
+                    <span class="ei-hint">Generated items are labelled as AI drafts — review them before trusting the rubric.</span>
+                </div>
+            </form>
+        </div>
+    </section>
+
+    {% set job_id = job_id %}{% include 'examintel/_jobstatus.html' %}
+
+    <section aria-labelledby="ei-set-title">
+        <div class="ei-section__head">
+            <h2 class="ei-section__title" id="ei-set-title">Current set <span class="ei-muted">({{ questions|length }})</span></h2>
+        </div>
+        {% if questions %}
+        <div class="ei-grid ei-grid--2">
+            {% for q in questions %}
+            <article class="ei-card ei-card--hover">
+                <div class="ei-card__head">
+                    <div class="ei-inline">
+                        <span class="ei-badge">{{ q.qtype }}</span>
+                        <span class="ei-badge ei-badge--consider">{{ q.difficulty }}</span>
+                        {% if q.topic_name %}<span class="ei-tag">{{ q.topic_name }}</span>{% endif %}
+                    </div>
+                    <span class="ei-small ei-muted">{{ q.marks }} marks · {{ q.time_minutes }} min</span>
+                </div>
+                <div class="ei-card__body">
+                    <p class="ei-prose">{{ q.prompt }}</p>
+                    {% if q.objective %}<p class="ei-hint">Objective: {{ q.objective }}</p>{% endif %}
+                </div>
+                <div class="ei-card__foot">
+                    <a class="ei-btn ei-btn--primary ei-btn--sm" href="{{ url_for('examintel.question_detail', question_id=q.id) }}">Answer this question</a>
+                    <span class="ei-small ei-muted">{{ attempts|selectattr('question_id', 'equalto', q.id)|list|length }} attempt(s)</span>
+                </div>
+            </article>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div class="ei-empty">
+            <span class="ei-empty__icon" aria-hidden="true">✎</span>
+            <h3 class="ei-empty__title">No practice questions yet</h3>
+            <p class="ei-empty__text">Run a forecast, then generate a set above. The generator needs a configured AI provider.</p>
+        </div>
+        {% endif %}
+    </section>
+
+    {% if attempts %}
+    <section aria-labelledby="ei-attempts-title">
+        <div class="ei-section__head"><h2 class="ei-section__title" id="ei-attempts-title">Recent attempts</h2></div>
+        <div class="ei-table-wrap">
+            <table class="ei-table">
+                <thead><tr><th>Question</th><th>Score</th><th>Feedback</th><th>When</th></tr></thead>
+                <tbody>
+                    {% for a in attempts[:8] %}
+                    {% set fb = a.feedback|fromjson %}
+                    <tr>
+                        <td class="ei-small">{{ (a.answer[:70] ~ '…') if a.answer|length > 70 else a.answer }}</td>
+                        <td class="ei-table__num"><strong>{{ a.score }}/{{ a.max_score }}</strong></td>
+                        <td class="ei-small ei-muted">{{ (fb.improvements[0] if fb.improvements else 'See answer page') if fb is mapping else 'See answer page' }}</td>
+                        <td class="ei-small ei-muted">{{ a.created_at[:16]|replace('T', ' ') }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+    {% endif %}
+</div>
+{% endblock %}

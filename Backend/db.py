@@ -627,6 +627,92 @@ CREATE TABLE IF NOT EXISTS file_blobs (
 
 CREATE INDEX IF NOT EXISTS idx_file_blobs_user ON file_blobs (user_id);
 
+-- --------------------------------------------------------- Google Drive
+-- Per-user Google Drive connection + academic resource metadata. Actual file
+-- bytes live in the student's own Google Drive; we store only metadata and
+-- encrypted refresh tokens (never access tokens).
+CREATE TABLE IF NOT EXISTS google_drive_connections (
+    id                    TEXT PRIMARY KEY,
+    user_id               TEXT NOT NULL UNIQUE,
+    google_account_id     TEXT,
+    google_email          TEXT,
+    encrypted_refresh_token TEXT,
+    access_token_expiry   INTEGER,
+    scopes                TEXT,
+    root_folder_id        TEXT,
+    root_folder_name      TEXT DEFAULT 'Study Planner',
+    status                TEXT NOT NULL DEFAULT 'disconnected', -- connected|reauth_required|error|disconnected
+    last_error            TEXT,
+    connected_at          TEXT,
+    last_synced_at        TEXT,
+    created_at            TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at            TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_gdrive_conn_user ON google_drive_connections (user_id);
+
+CREATE TABLE IF NOT EXISTS drive_folders (
+    id                    TEXT PRIMARY KEY,
+    user_id               TEXT NOT NULL,
+    connection_id         TEXT NOT NULL,
+    google_folder_id      TEXT NOT NULL,
+    parent_google_id      TEXT,
+    folder_name           TEXT NOT NULL,
+    folder_type           TEXT NOT NULL, -- root|year|semester|course|category
+    academic_year         TEXT,
+    semester              TEXT,
+    course_id             TEXT,
+    course_code           TEXT,
+    category              TEXT,
+    created_at            TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at            TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(user_id, google_folder_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_drive_folders_user ON drive_folders (user_id);
+CREATE INDEX IF NOT EXISTS idx_drive_folders_course ON drive_folders (user_id, course_code, folder_type);
+
+CREATE TABLE IF NOT EXISTS academic_resources (
+    id                    TEXT PRIMARY KEY,
+    user_id               TEXT NOT NULL,
+    connection_id         TEXT NOT NULL,
+    google_file_id        TEXT NOT NULL,
+    google_parent_folder_id TEXT,
+    title                 TEXT NOT NULL,
+    description           TEXT,
+    mime_type             TEXT,
+    file_size             INTEGER,
+    academic_year         TEXT,
+    semester              TEXT,
+    course_id             TEXT,
+    course_code           TEXT,
+    category              TEXT,
+    web_view_link         TEXT,
+    thumbnail_link        TEXT,
+    source                TEXT NOT NULL DEFAULT 'uploaded', -- uploaded|imported
+    status                TEXT NOT NULL DEFAULT 'active', -- active|missing|deleted|removed
+    last_modified_time    TEXT,
+    created_at            TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at            TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(user_id, google_file_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_academic_resources_user ON academic_resources (user_id);
+CREATE INDEX IF NOT EXISTS idx_academic_resources_course ON academic_resources (user_id, course_code);
+CREATE INDEX IF NOT EXISTS idx_academic_resources_semester ON academic_resources (user_id, semester);
+
+CREATE TABLE IF NOT EXISTS drive_sync_state (
+    id                    TEXT PRIMARY KEY,
+    user_id               TEXT NOT NULL UNIQUE,
+    connection_id         TEXT NOT NULL,
+    page_token            TEXT,
+    last_successful_sync  TEXT,
+    sync_status           TEXT NOT NULL DEFAULT 'idle', -- idle|syncing|error
+    last_error            TEXT,
+    updated_at            TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+
 -- ------------------------------------------------------------- AI Gateway
 -- The AI Gateway gives every student-facing AI feature one no-key entry point:
 -- the server holds provider keys (environment only, never in the DB or the
@@ -1896,6 +1982,10 @@ def delete_user(user_id):
     conn = _conn_context()
     try:
         for sql in (
+            "DELETE FROM drive_sync_state WHERE user_id = ?",
+            "DELETE FROM academic_resources WHERE user_id = ?",
+            "DELETE FROM drive_folders WHERE user_id = ?",
+            "DELETE FROM google_drive_connections WHERE user_id = ?",
             "DELETE FROM ai_messages WHERE user_id = ?",
             "DELETE FROM ai_conversations WHERE user_id = ?",
             "DELETE FROM ai_usage WHERE user_id = ?",

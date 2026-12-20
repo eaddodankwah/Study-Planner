@@ -1,0 +1,230 @@
+(() => {
+  const root = document.getElementById('drive-resources');
+  if (!root) return;
+  const cfg = window.__DRIVE_CONFIG__ || {};
+  const courseCode = root.dataset.driveCourse || '';
+  const courseId = root.dataset.driveCourseId || '';
+  const term = root.dataset.driveTerm || 'General';
+  const listEl = document.getElementById('drive-resource-list');
+  const emptyEl = document.getElementById('drive-empty');
+  const statusEl = document.getElementById('drive-status');
+  const progressEl = document.getElementById('drive-progress');
+  const fileEl = document.getElementById('drive-file');
+  const uploadBtn = document.getElementById('drive-upload-btn');
+  const importBtn = document.getElementById('drive-import-btn');
+  const syncBtn = document.getElementById('drive-sync-btn');
+  const searchEl = document.getElementById('drive-search');
+  const catFilterEl = document.getElementById('drive-filter-category');
+  const semFilterEl = document.getElementById('drive-filter-semester');
+  const categoryEl = document.getElementById('drive-category');
+  const yearEl = document.getElementById('drive-academic-year');
+  const semEl = document.getElementById('drive-semester');
+  const descEl = document.getElementById('drive-description');
+
+  function setStatus(msg, isError) {
+    if (!statusEl) return;
+    statusEl.textContent = msg || '';
+    statusEl.style.color = isError ? '#b42318' : '';
+  }
+  function esc(s){ return (s||'').replace(/[&<>"']/g, c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
+  function fmtBytes(n){ if(n===null||n===undefined||n==='') return ''; const x=Number(n); if(!isFinite(x)) return ''; const u=['B','KB','MB','GB']; let i=0,v=x; while(v>=1024&&i<u.length-1){v/=1024;i++;} return `${v.toFixed(v>=10||i===0?0:1)} ${u[i]}`; }
+
+  async function api(url, opts={}){
+    const res = await fetch(url, {headers:{'Accept':'application/json', ...(opts.headers||{})}, credentials:'same-origin', ...opts});
+    const data = await res.json().catch(()=>({ok:false,error:'Unexpected server response.'}));
+    if(!res.ok || data.ok===false){ const err = new Error(data.error || 'Request failed.'); err.reauth = data.reauth; throw err; }
+    return data;
+  }
+
+  function render(items){
+    if(!listEl) return;
+    listEl.innerHTML = '';
+    const q = (searchEl?.value || '').trim().toLowerCase();
+    const cat = (catFilterEl?.value || '').trim();
+    const sem = (semFilterEl?.value || '').trim();
+    const filtered = items.filter(it => {
+      if(cat && (it.category||'') !== cat) return false;
+      if(sem && (it.semester||'') !== sem) return false;
+      if(q){
+        const hay = `${it.title||''} ${it.description||''} ${it.course_code||''} ${it.category||''}`.toLowerCase();
+        if(!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    // populate semester filter options
+    if (semFilterEl) {
+      const existing = new Set(Array.from(semFilterEl.options).map(o=>o.value));
+      items.forEach(it => { const v=(it.semester||'').trim(); if(v && !existing.has(v)){ const o=document.createElement('option'); o.value=v; o.textContent=v; semFilterEl.appendChild(o); existing.add(v);} });
+    }
+    if (emptyEl) emptyEl.style.display = filtered.length ? 'none' : '';
+    filtered.forEach(it => {
+      const li = document.createElement('div');
+      li.className = 'material-list__item';
+      li.style.alignItems = 'flex-start';
+      const meta = [it.category, it.semester, it.academic_year, fmtBytes(it.file_size), it.status].filter(Boolean).join(' • ');
+      li.innerHTML = `
+        <div style="flex:1;min-width:0;">
+          <div class="material-list__name">${esc(it.title || 'Untitled')}</div>
+          <div class="material-list__meta">${esc(meta)}</div>
+          ${it.description ? `<div class="text-muted" style="font-size:.85rem;margin-top:.2rem;">${esc(it.description)}</div>` : ''}
+          ${it.status && it.status !== 'active' ? `<div class="text-muted" style="font-size:.8rem;margin-top:.2rem;">Status: ${esc(it.status)}${it.status==='deleted' ? ' (file missing/deleted in Drive)' : ''}</div>` : ''}
+        </div>
+        <div style="display:flex;gap:.4rem;flex-wrap:wrap;justify-content:flex-end;">
+          <button class="button button--small button--ghost" data-action="preview">Preview</button>
+          <a class="button button--small button--ghost" href="/api/drive/resources/${encodeURIComponent(it.id)}/download">Download</a>
+          <button class="button button--small button--ghost" data-action="rename">Rename</button>
+          <button class="button button--small button--ghost" data-action="move">Move</button>
+          <button class="button button--small button--ghost" data-action="remove">Remove ref</button>
+          <button class="button button--small button--ghost" data-action="delete" style="color:#b42318;">Delete Drive file</button>
+        </div>`;
+      li.querySelector('[data-action="preview"]').addEventListener('click', ()=>preview(it));
+      li.querySelector('[data-action="rename"]').addEventListener('click', ()=>rename(it));
+      li.querySelector('[data-action="move"]').addEventListener('click', ()=>move(it));
+      li.querySelector('[data-action="remove"]').addEventListener('click', ()=>removeRef(it));
+      li.querySelector('[data-action="delete"]').addEventListener('click', ()=>deleteFile(it));
+      listEl.appendChild(li);
+    });
+  }
+
+  let items = [];
+  async function load(){
+    try {
+      setStatus('Loading resources…');
+      const data = await api(`/api/drive/resources?course_code=${encodeURIComponent(courseCode)}`);
+      items = data.resources || [];
+      render(items);
+      setStatus(`${items.length} resource(s).`);
+    } catch (e) {
+      setStatus(e.message || 'Could not load Drive resources.', true);
+      if (e.reauth) setStatus('Google Drive needs reconnection. Open Settings > Storage & Integrations.', true);
+    }
+  }
+
+  async function upload(){
+    const f = fileEl && fileEl.files && fileEl.files[0];
+    if(!f){ setStatus('Choose a file to upload.', true); return; }
+    const fd = new FormData();
+    fd.append('file', f);
+    fd.append('course_code', courseCode);
+    fd.append('category', categoryEl?.value || 'Other Resources');
+    fd.append('description', descEl?.value || '');
+    fd.append('academic_year', yearEl?.value || term || 'General');
+    fd.append('semester', semEl?.value || 'General');
+    uploadBtn.disabled = true; if(progressEl) progressEl.style.display='block'; setStatus('Uploading to your Google Drive…');
+    try {
+      const res = await fetch('/api/drive/upload', {method:'POST', body:fd, credentials:'same-origin'});
+      const data = await res.json().catch(()=>({ok:false,error:'Upload failed.'}));
+      if(!res.ok || data.ok===false) throw new Error(data.error || 'Upload failed.');
+      if(fileEl) fileEl.value=''; if(descEl) descEl.value='';
+      setStatus('Uploaded to Google Drive.');
+      await load();
+    } catch(e){ setStatus(e.message || 'Upload failed.', true); }
+    finally { uploadBtn.disabled=false; if(progressEl) progressEl.style.display='none'; }
+  }
+
+  async function ensurePicker(){
+    if (window.google && google.picker) return;
+    await new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'https://apis.google.com/js/api.js';
+      s.onload = resolve; s.onerror = () => reject(new Error('Could not load Google Picker.'));
+      document.head.appendChild(s);
+    });
+    await new Promise((resolve) => gapi.load('picker', {callback: resolve}));
+  }
+
+  async function importFromDrive(){
+    try {
+      setStatus('Opening Google Picker…');
+      await ensurePicker();
+      const tok = await api('/api/drive/picker-token');
+      const oauthToken = tok.access_token;
+      const view = new google.picker.DocsView().setIncludeFolders(false).setSelectFolderEnabled(false);
+      const picker = new google.picker.PickerBuilder()
+        .setDeveloperKey(cfg.pickerApiKey || '')
+        .setAppId(cfg.appId || '')
+        .setOAuthToken(oauthToken)
+        .addView(view)
+        .addView(new google.picker.DocsUploadView())
+        .setCallback(async (data) => {
+          if (data.action !== google.picker.Action.PICKED) { setStatus(''); return; }
+          const doc = (data.docs || [])[0];
+          if (!doc) return;
+          try {
+            setStatus('Importing selected file…');
+            await api('/api/drive/import', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
+              google_file_id: doc.id,
+              course_code: courseCode,
+              category: categoryEl?.value || 'Other Resources',
+              description: descEl?.value || '',
+              academic_year: yearEl?.value || term || 'General',
+              semester: semEl?.value || 'General'
+            })});
+            setStatus('Imported from Google Drive.');
+            await load();
+          } catch(e){ setStatus(e.message || 'Import failed.', true); }
+        })
+        .build();
+      picker.setVisible(true);
+    } catch(e){ setStatus(e.message || 'Could not open Google Picker.', true); }
+  }
+
+  async function preview(it){
+    try {
+      setStatus('Opening preview…');
+      const res = await fetch(`/api/drive/resources/${encodeURIComponent(it.id)}/preview`, {credentials:'same-origin'});
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (ct.includes('application/json')) {
+        const data = await res.json();
+        if(!res.ok || data.ok===false) throw new Error(data.error || 'Preview failed.');
+        if (data.kind === 'link' && data.url) { window.open(data.url, '_blank', 'noopener'); setStatus(''); return; }
+      }
+      // binary preview: open as blob URL
+      if (!res.ok) { const d = await res.json().catch(()=>({})); throw new Error(d.error || 'Preview failed.'); }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      window.open(url, '_blank', 'noopener');
+      setTimeout(()=>URL.revokeObjectURL(url), 60000);
+      setStatus('');
+    } catch(e){ setStatus(e.message || 'Preview failed.', true); }
+  }
+
+  async function rename(it){
+    const title = prompt('Rename resource', it.title || '');
+    if(!title) return;
+    try { await api(`/api/drive/resources/${encodeURIComponent(it.id)}/rename`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({title})}); setStatus('Renamed.'); await load(); }
+    catch(e){ setStatus(e.message || 'Rename failed.', true); }
+  }
+  async function move(it){
+    const category = prompt('Move to category (Lecture Notes, Textbooks, Past Questions, Assignments, Personal Notes, Other Resources):', it.category || 'Other Resources');
+    if(!category) return;
+    try { await api(`/api/drive/resources/${encodeURIComponent(it.id)}/move`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({course_code: courseCode, category, semester: it.semester || 'General', academic_year: it.academic_year || term || 'General'})}); setStatus('Moved.'); await load(); }
+    catch(e){ setStatus(e.message || 'Move failed.', true); }
+  }
+  async function removeRef(it){
+    if(!confirm(`Remove "${it.title}" from Study Planner? The file will remain in your Google Drive.`)) return;
+    try { await api(`/api/drive/resources/${encodeURIComponent(it.id)}/remove`, {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'}); setStatus('Removed from Study Planner. File still in Google Drive.'); await load(); }
+    catch(e){ setStatus(e.message || 'Remove failed.', true); }
+  }
+  async function deleteFile(it){
+    const conf = prompt(`Permanently delete "${it.title}" from Google Drive? This cannot be undone.\nType DELETE to confirm:`);
+    if(conf !== 'DELETE') return;
+    try { await api(`/api/drive/resources/${encodeURIComponent(it.id)}/delete`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({confirm:'DELETE'})}); setStatus('Deleted from Google Drive.'); await load(); }
+    catch(e){ setStatus(e.message || 'Delete failed.', true); }
+  }
+
+  async function syncNow(){
+    try { setStatus('Syncing…'); syncBtn.disabled=true; await api('/api/drive/sync', {method:'POST'}); await load(); setStatus('Synced.'); }
+    catch(e){ setStatus(e.message || 'Sync failed.', true); }
+    finally { syncBtn.disabled=false; }
+  }
+
+  if (uploadBtn) uploadBtn.addEventListener('click', upload);
+  if (importBtn) importBtn.addEventListener('click', importFromDrive);
+  if (syncBtn) syncBtn.addEventListener('click', syncNow);
+  if (searchEl) searchEl.addEventListener('input', ()=>render(items));
+  if (catFilterEl) catFilterEl.addEventListener('change', ()=>render(items));
+  if (semFilterEl) semFilterEl.addEventListener('change', ()=>render(items));
+
+  if (cfg.connected) load();
+})();

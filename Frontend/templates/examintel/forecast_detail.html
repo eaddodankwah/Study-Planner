@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+
+{% block title %}Forecast evidence · {{ workspace.title }} · Agents — Study Planner{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/examintel.css') }}">
+{% endblock %}
+
+{% block main %}
+<div class="ei-page">
+    <div class="ei-crumbs">
+        <a href="{{ url_for('examintel.home') }}">Agents</a><span>/</span>
+        <a href="{{ url_for('examintel.workspace', workspace_id=workspace.id) }}">{{ workspace.title }}</a><span>/</span>
+        <a href="{{ url_for('examintel.forecast', workspace_id=workspace.id) }}">Forecast</a><span>/</span>
+        <span>Evidence trail</span>
+    </div>
+
+    <div class="ei-toolbar">
+        <div>
+            <h1 class="ei-toolbar__title">Forecast evidence trail</h1>
+            <span class="ei-toolbar__meta">Run {{ forecast.id[:8] }} · {{ forecast.model_version }} · {{ forecast.created_at[:16]|replace('T', ' ') }}</span>
+        </div>
+        <div class="ei-toolbar__actions">
+            <a class="ei-btn ei-btn--ghost ei-btn--sm" href="{{ url_for('examintel.forecast', workspace_id=workspace.id, run=forecast.id) }}">← Ranking</a>
+            <a class="ei-btn ei-btn--ghost ei-btn--sm" href="{{ url_for('examintel_api.report_markdown', workspace_id=workspace.id) }}">Download report</a>
+        </div>
+    </div>
+
+    <div class="ei-notice ei-notice--info">
+        <span class="ei-notice__icon" aria-hidden="true">i</span>
+        <div>{{ forecast.summary }} Scores are uncalibrated model scores, not probabilities of appearing in an exam.</div>
+    </div>
+
+    <section aria-labelledby="ei-trail-title">
+        <div class="ei-section__head"><h2 class="ei-section__title" id="ei-trail-title">Per-topic evidence</h2></div>
+        {% if items %}
+        <div class="ei-stack">
+            {% for item in items %}
+            <details class="ei-acc" {{ 'open' if loop.first else '' }}>
+                <summary>
+                    <span class="ei-inline">
+                        <span class="ei-badge">#{{ item.rank }}</span><strong>{{ item.topic_name }}</strong>
+                        <span class="ei-badge ei-badge--{{ item.priority|lower }}">{{ item.priority }}</span>
+                    </span>
+                    <span class="ei-score__value">{{ '%.0f'|format(item.score * 100) }}</span>
+                </summary>
+                <div class="ei-acc__body">
+                    <p class="ei-prose">{{ item.reasoning }}</p>
+                    <div class="ei-grid ei-grid--2" style="margin-top:var(--space-3)">
+                        <div>
+                            <h4 class="ei-label">Forecast signals</h4>
+                            <ul class="ei-list">
+                                {% for ev in item.evidence|fromjson %}<li class="ei-list__item">{{ ev.detail }}</li>{% endfor %}
+                            </ul>
+                        </div>
+                        <div>
+                            <h4 class="ei-label">Document-level evidence</h4>
+                            {% set records = evidence.get(item.topic_id) or [] %}
+                            {% if records %}
+                            <ul class="ei-list ei-scroll">
+                                {% for ev in records %}
+                                <li class="ei-list__item">
+                                    <span class="ei-badge">{{ ev.kind|replace('_', ' ') }}</span>
+                                    <span>{{ ev.detail }}{% if ev.exam_year %} · {{ ev.exam_year }}{% endif %}</span>
+                                </li>
+                                {% endfor %}
+                            </ul>
+                            {% else %}<p class="ei-hint">No document-level record linked to this topic.</p>{% endif %}
+                        </div>
+                    </div>
+                    <p class="ei-hint" style="margin-top:var(--space-3)"><strong>Study focus:</strong> {{ item.focus }}</p>
+                </div>
+            </details>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div class="ei-empty"><h3 class="ei-empty__title">No evidence recorded</h3></div>
+        {% endif %}
+    </section>
+
+    <div class="ei-grid ei-grid--2">
+        <details class="ei-disclosure">
+            <summary>Model weights</summary>
+            <div class="ei-disclosure__body">
+                {% for name, weight in weights.items() %}
+                <div class="ei-weight"><span class="ei-weight__name">{{ name|replace('_', ' ') }}</span><strong>{{ '%.0f'|format(weight * 100) }}%</strong></div>
+                {% endfor %}
+            </div>
+        </details>
+        <details class="ei-disclosure">
+            <summary>Stated limitations</summary>
+            <div class="ei-disclosure__body"><ul>{% for item in limitations %}<li>{{ item }}</li>{% endfor %}</ul></div>
+        </details>
+    </div>
+</div>
+{% endblock %}

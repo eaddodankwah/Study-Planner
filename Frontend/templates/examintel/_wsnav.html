@@ -1,0 +1,18 @@
+{# Shared workspace section tabs. Sets `active_tab` before including. #}
+<nav class="ei-tabs" aria-label="ExamIntel workspace sections">
+    {% set tabs = [
+        ('overview', 'Overview', 'examintel.workspace'),
+        ('documents', 'Documents', 'examintel.documents'),
+        ('analysis', 'Analysis', 'examintel.analysis_page'),
+        ('exams', 'Past exams', 'examintel.exams'),
+        ('forecast', 'Forecast', 'examintel.forecast'),
+        ('questions', 'Practice', 'examintel.questions'),
+        ('revision', 'Revision', 'examintel.revision'),
+        ('reports', 'Reports', 'examintel.reports')
+    ] %}
+    {% for key, label, endpoint in tabs %}
+    <a class="ei-tab{{ ' ei-tab--active' if active_tab == key else '' }}"
+        href="{{ url_for(endpoint, workspace_id=workspace.id) }}"
+        {{ 'aria-current=page' if active_tab == key else '' }}>{{ label }}</a>
+    {% endfor %}
+</nav>

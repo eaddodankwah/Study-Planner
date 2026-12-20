@@ -1,0 +1,146 @@
+{% extends "base.html" %}
+
+{% block title %}Analysis · {{ workspace.title }} · Agents — Study Planner{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/examintel.css') }}">
+{% endblock %}
+
+{% block main %}
+<div class="ei-page">
+    <div class="ei-crumbs">
+        <a href="{{ url_for('examintel.home') }}">Agents</a><span>/</span>
+        <a href="{{ url_for('examintel.workspaces') }}">Workspaces</a><span>/</span>
+        <a href="{{ url_for('examintel.workspace', workspace_id=workspace.id) }}">{{ workspace.title }}</a><span>/</span>
+        <span>Analysis</span>
+    </div>
+
+    <div class="ei-toolbar">
+        <div>
+            <h1 class="ei-toolbar__title">Academic analysis</h1>
+            <span class="ei-toolbar__meta">Deterministic extraction from your sources — every topic shows where it came from.</span>
+        </div>
+        <div class="ei-toolbar__actions">
+            <a class="ei-btn ei-btn--ghost ei-btn--sm" href="{{ url_for('examintel.documents', workspace_id=workspace.id) }}">Manage sources</a>
+        </div>
+    </div>
+
+    {% set active_tab = 'analysis' %}{% include 'examintel/_wsnav.html' %}
+
+    <section class="ei-card" aria-labelledby="ei-run-title">
+        <div class="ei-card__head">
+            <h2 class="ei-card__title" id="ei-run-title">Run the document analyst</h2>
+            <span class="ei-hint">Rebuilds the topic taxonomy and extracts past questions</span>
+        </div>
+        <div class="ei-card__body">
+            <form class="ei-form" method="post" action="{{ url_for('examintel.start_analysis', workspace_id=workspace.id) }}">
+                <label class="ei-inline ei-small">
+                    <input type="checkbox" name="use_ai" value="1" {{ 'checked' if ai_status.available else 'disabled' }}>
+                    Also ask the AI gateway to enrich topic descriptions and prerequisites
+                </label>
+                {% if not ai_status.available %}
+                <span class="ei-hint">AI enrichment is off: {{ ai_status.reason }}</span>
+                {% endif %}
+                <div class="ei-form__actions">
+                    <button class="ei-btn ei-btn--primary" type="submit">Analyse documents</button>
+                    <span class="ei-hint">Existing topics and questions are replaced by the new run.</span>
+                </div>
+            </form>
+        </div>
+    </section>
+
+    {% set job_id = job_id %}{% include 'examintel/_jobstatus.html' %}
+
+    <section aria-labelledby="ei-pattern-title">
+        <div class="ei-section__head">
+            <h2 class="ei-section__title" id="ei-pattern-title">Assessment pattern</h2>
+            <span class="ei-toolbar__meta">{{ 'Based on ' ~ pattern.papers ~ ' past paper(s) and ' ~ pattern.questions ~ ' question(s)' if pattern.available else 'Insufficient data' }}</span>
+        </div>
+        {% if pattern.available %}
+        <div class="ei-grid ei-grid--4">
+            <div class="ei-stat"><span class="ei-stat__value">{{ pattern.years }}</span><span class="ei-stat__label">Years covered</span></div>
+            <div class="ei-stat"><span class="ei-stat__value">{{ pattern.avg_marks }}</span><span class="ei-stat__label">Avg marks / question</span></div>
+            <div class="ei-stat"><span class="ei-stat__value">{{ pattern.theoretical_pct }}%</span><span class="ei-stat__label">Theory-style questions</span></div>
+            <div class="ei-stat"><span class="ei-stat__value">{{ pattern.practical_pct }}%</span><span class="ei-stat__label">Application / practical</span></div>
+        </div>
+        <div class="ei-card" style="margin-top:var(--space-4)"><div class="ei-card__body">
+            <div class="ei-grid ei-grid--2">
+                <div>
+                    <h3 class="ei-label">Common action verbs</h3>
+                    <div class="ei-inline">{% for name, count in pattern.categories %}<span class="ei-tag">{{ name }} · {{ count }}</span>{% endfor %}</div>
+                </div>
+                <div>
+                    <h3 class="ei-label">Cognitive levels</h3>
+                    <div class="ei-inline">{% for name, count in pattern.blooms %}<span class="ei-tag">{{ name }} · {{ count }}</span>{% endfor %}</div>
+                </div>
+            </div>
+            <p class="ei-hint" style="margin-top:var(--space-3)">{{ pattern.note }}</p>
+        </div></div>
+        {% else %}
+        <div class="ei-notice ei-notice--info">
+            <span class="ei-notice__icon" aria-hidden="true">i</span><div>{{ pattern.reason }}</div>
+        </div>
+        {% endif %}
+    </section>
+
+    <section aria-labelledby="ei-topics-title">
+        <div class="ei-section__head">
+            <div>
+                <h2 class="ei-section__title" id="ei-topics-title">Topic taxonomy <span class="ei-muted">({{ topics|length }})</span></h2>
+                <p class="ei-section__sub">Expand a topic to see its evidence and objectives.</p>
+            </div>
+            <a class="ei-btn ei-btn--ghost ei-btn--sm" href="{{ url_for('examintel.exams', workspace_id=workspace.id) }}">Review extracted questions</a>
+        </div>
+        {% if topics %}
+        <div>
+            {% for topic in topics %}
+            <details class="ei-acc">
+                <summary>
+                    <span class="ei-inline">
+                        <strong>{{ topic.name }}</strong>
+                        <span class="ei-badge">{{ topic.source_count }} source(s)</span>
+                        <span class="ei-badge">{{ topic.exam_count }} exam doc(s)</span>
+                        <span class="ei-badge ei-badge--consider">{{ '%.0f'|format(topic.confidence * 100) }}% confidence</span>
+                    </span>
+                </summary>
+                <div class="ei-acc__body">
+                    {% if topic.description %}<p class="ei-prose">{{ topic.description }}</p>{% endif %}
+                    <div class="ei-grid ei-grid--2">
+                        <div>
+                            <h4 class="ei-label">Mapped objectives</h4>
+                            {% if topic.objectives|fromjson %}
+                            <ul class="ei-list">{% for line in topic.objectives|fromjson %}<li class="ei-list__item">{{ line }}</li>{% endfor %}</ul>
+                            {% else %}<p class="ei-hint">No explicit objective match.</p>{% endif %}
+                        </div>
+                        <div>
+                            <h4 class="ei-label">Prerequisite candidates</h4>
+                            {% if topic.prerequisites|fromjson %}
+                            <ul class="ei-list">{% for line in topic.prerequisites|fromjson %}<li class="ei-list__item">{{ line }}</li>{% endfor %}</ul>
+                            {% else %}<p class="ei-hint">No prerequisite inferred.</p>{% endif %}
+                        </div>
+                    </div>
+                    <h4 class="ei-label" style="margin-top:var(--space-4)">Evidence ({{ evidence_by_topic.get(topic.id)|length }})</h4>
+                    {% if evidence_by_topic.get(topic.id) %}
+                    <ul class="ei-list">
+                        {% for ev in evidence_by_topic[topic.id] %}
+                        <li class="ei-list__item">
+                            <span class="ei-badge">{{ ev.kind|replace('_', ' ') }}</span>
+                            <span>{{ ev.detail }}{% if ev.exam_year %} · {{ ev.exam_year }}{% endif %}</span>
+                        </li>
+                        {% endfor %}
+                    </ul>
+                    {% else %}<p class="ei-hint">No direct evidence record was created for this topic.</p>{% endif %}
+                </div>
+            </details>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div class="ei-empty">
+            <span class="ei-empty__icon" aria-hidden="true">⌁</span>
+            <h3 class="ei-empty__title">No topics extracted yet</h3>
+            <p class="ei-empty__text">Upload readable documents and run the analyst above. An empty evidence base produces an empty report — never invented topics.</p>
+        </div>
+        {% endif %}
+    </section>
+</div>
+{% endblock %}

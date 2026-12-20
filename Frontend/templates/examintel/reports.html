@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+
+{% block title %}Reports · {{ workspace.title }} · Agents — Study Planner{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/examintel.css') }}">
+{% endblock %}
+
+{% block main %}
+<div class="ei-page">
+    <div class="ei-crumbs">
+        <a href="{{ url_for('examintel.home') }}">Agents</a><span>/</span>
+        <a href="{{ url_for('examintel.workspace', workspace_id=workspace.id) }}">{{ workspace.title }}</a><span>/</span>
+        <span>Reports</span>
+    </div>
+
+    <div class="ei-toolbar">
+        <div>
+            <h1 class="ei-toolbar__title">Reports &amp; export</h1>
+            <span class="ei-toolbar__meta">Your complete evidence trail — portable, versioned and honest about its limits.</span>
+        </div>
+        <div class="ei-toolbar__actions">
+            <a class="ei-btn ei-btn--ghost ei-btn--sm" href="{{ url_for('examintel.revision', workspace_id=workspace.id) }}">← Revision</a>
+            <a class="ei-btn ei-btn--ghost ei-btn--sm" href="{{ url_for('examintel_api.report_markdown', workspace_id=workspace.id) }}">Download .md</a>
+            <a class="ei-btn ei-btn--primary ei-btn--sm" href="{{ url_for('examintel_api.export_workspace', workspace_id=workspace.id) }}">Export JSON</a>
+        </div>
+    </div>
+
+    {% set active_tab = 'reports' %}{% include 'examintel/_wsnav.html' %}
+
+    <section aria-labelledby="ei-cover-title">
+        <div class="ei-section__head"><h2 class="ei-section__title" id="ei-cover-title">Data coverage</h2></div>
+        <div class="ei-grid ei-grid--4">
+            <div class="ei-stat"><span class="ei-stat__value">{{ snapshot.documents|length }}</span><span class="ei-stat__label">Documents</span></div>
+            <div class="ei-stat"><span class="ei-stat__value">{{ snapshot.topics|length }}</span><span class="ei-stat__label">Topics</span></div>
+            <div class="ei-stat"><span class="ei-stat__value">{{ snapshot.questions|length }}</span><span class="ei-stat__label">Exam questions</span></div>
+            <div class="ei-stat"><span class="ei-stat__value">{{ snapshot.forecasts|length }}</span><span class="ei-stat__label">Forecast runs</span></div>
+        </div>
+    </section>
+
+    <section aria-labelledby="ei-fc-report-title">
+        <div class="ei-section__head">
+            <h2 class="ei-section__title" id="ei-fc-report-title">Latest forecast summary</h2>
+            <span class="ei-toolbar__meta">Model {{ model_version }}</span>
+        </div>
+        {% if snapshot.forecasts and snapshot['forecasts'][0]['items'] %}
+        <div class="ei-table-wrap">
+            <table class="ei-table">
+                <thead><tr><th>Rank</th><th>Topic</th><th>Score</th><th>Priority</th><th>Evidence</th></tr></thead>
+                <tbody>
+                    {% for item in snapshot['forecasts'][0]['items'][:10] %}
+                    <tr>
+                        <td class="ei-table__num">#{{ item.rank }}</td>
+                        <td><strong>{{ item.topic_name }}</strong></td>
+                        <td class="ei-table__num">{{ '%.2f'|format(item.score) }}</td>
+                        <td><span class="ei-badge ei-badge--{{ item.priority|lower }}">{{ item.priority }}</span></td>
+                        <td class="ei-small ei-muted">{{ item.confidence }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="ei-notice ei-notice--info"><span class="ei-notice__icon" aria-hidden="true">i</span><div>No forecast has been run for this workspace.</div></div>
+        {% endif %}
+    </section>
+
+    <div class="ei-grid ei-grid--2">
+        <section aria-labelledby="ei-sources-title">
+            <div class="ei-section__head"><h2 class="ei-section__title" id="ei-sources-title">Sources</h2></div>
+            {% if snapshot.documents %}
+            <div class="ei-table-wrap">
+                <table class="ei-table">
+                    <thead><tr><th>File</th><th>Type</th><th>Status</th></tr></thead>
+                    <tbody>
+                        {% for doc in snapshot.documents %}
+                        <tr><td class="ei-small">{{ doc.filename }}</td><td><span class="ei-badge">{{ doc.kind }}</span></td>
+                            <td><span class="ei-badge ei-badge--{{ 'success' if doc.status == 'ready' else 'warn' }}">{{ doc.status }}</span></td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}<p class="ei-muted ei-small">No documents.</p>{% endif %}
+        </section>
+
+        <section aria-labelledby="ei-activity-report-title">
+            <div class="ei-section__head"><h2 class="ei-section__title" id="ei-activity-report-title">Practice activity</h2></div>
+            <div class="ei-grid ei-grid--2">
+                <div class="ei-stat"><span class="ei-stat__value">{{ snapshot.generated_questions|length }}</span><span class="ei-stat__label">Generated questions</span></div>
+                <div class="ei-stat"><span class="ei-stat__value">{{ snapshot.attempts|length }}</span><span class="ei-stat__label">Answers graded</span></div>
+            </div>
+            <p class="ei-hint" style="margin-top:var(--space-3)">{{ snapshot.plans|length }} saved revision plan(s). The JSON export includes every rubric, attempt and evidence record.</p>
+        </section>
+    </div>
+
+    <details class="ei-disclosure">
+        <summary>Method and limitations</summary>
+        <div class="ei-disclosure__body">
+            <ul>{% for item in limitations %}<li>{{ item }}</li>{% endfor %}</ul>
+            <p>Scores are uncalibrated and are not probabilities. Sources are listed in the JSON export with document and question references.</p>
+        </div>
+    </details>
+</div>
+{% endblock %}
