@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+
+{% block title %}Course workspaces · Agents — Study Planner{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/examintel.css') }}">
+{% endblock %}
+
+{% block main %}
+<div class="ei-page">
+    <div class="ei-crumbs"><a href="{{ url_for('examintel.home') }}">Agents</a><span>/</span><span>Course workspaces</span></div>
+
+    <div class="ei-toolbar">
+        <div>
+            <h1 class="ei-toolbar__title">Course workspaces</h1>
+            <span class="ei-toolbar__meta">One private evidence base per course — documents, analysis and forecasts never mix.</span>
+        </div>
+        <div class="ei-toolbar__actions">
+            <a class="ei-btn ei-btn--ghost ei-btn--sm" href="{{ url_for('examintel.home') }}">Overview</a>
+        </div>
+    </div>
+
+    <details class="ei-card" {{ 'open' if not workspaces else '' }}>
+        <summary class="ei-card__head" style="cursor:pointer;list-style:none">
+            <div>
+                <h2 class="ei-card__title">New course workspace</h2>
+                <span class="ei-hint">Title is required; the rest helps the agents match your objectives and exam format.</span>
+            </div>
+            <span class="ei-badge ei-badge--consider">Create</span>
+        </summary>
+        <div class="ei-card__body">
+            <form class="ei-form" method="post" action="{{ url_for('examintel.workspaces') }}">
+                <div class="ei-form__row">
+                    <div class="ei-field">
+                        <label class="ei-label" for="ws-title">Course title *</label>
+                        <input class="ei-input" id="ws-title" name="title" required maxlength="160" placeholder="e.g. Introduction to Statistics">
+                    </div>
+                    <div class="ei-field">
+                        <label class="ei-label" for="ws-code">Course code</label>
+                        <input class="ei-input" id="ws-code" name="code" maxlength="40" placeholder="STA101">
+                    </div>
+                </div>
+                <div class="ei-form__row">
+                    <div class="ei-field">
+                        <label class="ei-label" for="ws-inst">Institution</label>
+                        <input class="ei-input" id="ws-inst" name="institution" maxlength="160">
+                    </div>
+                    <div class="ei-field">
+                        <label class="ei-label" for="ws-dept">Department</label>
+                        <input class="ei-input" id="ws-dept" name="department" maxlength="160">
+                    </div>
+                </div>
+                <div class="ei-form__row">
+                    <div class="ei-field">
+                        <label class="ei-label" for="ws-prog">Programme</label>
+                        <input class="ei-input" id="ws-prog" name="programme" maxlength="160">
+                    </div>
+                    <div class="ei-field">
+                        <label class="ei-label" for="ws-year">Academic year</label>
+                        <input class="ei-input" id="ws-year" name="academic_year" maxlength="40" placeholder="2025/26">
+                    </div>
+                </div>
+                <div class="ei-form__row">
+                    <div class="ei-field">
+                        <label class="ei-label" for="ws-sem">Semester</label>
+                        <input class="ei-input" id="ws-sem" name="semester" maxlength="40">
+                    </div>
+                    <div class="ei-field">
+                        <label class="ei-label" for="ws-lec">Lecturer</label>
+                        <input class="ei-input" id="ws-lec" name="lecturer" maxlength="160">
+                    </div>
+                </div>
+                <div class="ei-field">
+                    <label class="ei-label" for="ws-desc">Description</label>
+                    <textarea class="ei-textarea" id="ws-desc" name="description" maxlength="1200" placeholder="What does this course cover?"></textarea>
+                </div>
+                <div class="ei-field">
+                    <label class="ei-label" for="ws-obj">Learning objectives <span class="ei-hint">— one per line</span></label>
+                    <textarea class="ei-textarea" id="ws-obj" name="objectives" maxlength="4000" placeholder="Explain the central limit theorem&#10;Apply hypothesis testing to a dataset"></textarea>
+                    <span class="ei-hint">Objectives are used when measuring objective alignment in a forecast.</span>
+                </div>
+                <div class="ei-field">
+                    <label class="ei-label" for="ws-structure">Examination structure</label>
+                    <textarea class="ei-textarea" id="ws-structure" name="exam_structure" maxlength="4000" placeholder="Section A: 10 short questions (40 marks). Section B: 2 essays (60 marks)."></textarea>
+                    <span class="ei-hint">Helps the question generator draft in a realistic format.</span>
+                </div>
+                <div class="ei-form__actions">
+                    <button class="ei-btn ei-btn--primary" type="submit">Create workspace</button>
+                    <span class="ei-hint">You can edit these details later from the workspace page.</span>
+                </div>
+            </form>
+        </div>
+    </details>
+
+    {% if workspaces %}
+    <section aria-labelledby="ei-ws-list-title">
+        <div class="ei-section__head">
+            <h2 class="ei-section__title" id="ei-ws-list-title">Your courses <span class="ei-muted">({{ workspaces|length }})</span></h2>
+        </div>
+        <div class="ei-grid ei-grid--3">
+            {% for ws in workspaces %}
+            <a class="ei-card ei-card--hover ei-card__link" href="{{ url_for('examintel.workspace', workspace_id=ws.id) }}">
+                <div class="ei-card__head">
+                    <div>
+                        <h3 class="ei-card__title">{{ ws.title }}</h3>
+                        <span class="ei-hint">{{ ws.code or 'No code' }}{% if ws.semester %} · {{ ws.semester }}{% endif %}</span>
+                    </div>
+                    <span class="ei-badge ei-badge--consider">Open</span>
+                </div>
+                <div class="ei-card__body">
+                    <p class="ei-muted ei-prose">{{ ws.description or 'No description yet. Add course detail to help the agents.' }}</p>
+                    {% if ws.institution %}<p class="ei-small ei-muted">{{ ws.institution }}{% if ws.department %} · {{ ws.department }}{% endif %}</p>{% endif %}
+                </div>
+                <div class="ei-card__foot">
+                    <span class="ei-small ei-muted">Updated {{ ws.updated_at[:10] }}</span>
+                    <span class="ei-small ei-muted ei-right">View workspace →</span>
+                </div>
+            </a>
+            {% endfor %}
+        </div>
+    </section>
+    {% else %}
+    <div class="ei-empty">
+        <span class="ei-empty__icon" aria-hidden="true">▤</span>
+        <h2 class="ei-empty__title">No course workspaces yet</h2>
+        <p class="ei-empty__text">Create one above, then upload your lecture material and past papers. Everything stays private to your account.</p>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

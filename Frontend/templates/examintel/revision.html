@@ -1,0 +1,150 @@
+{% extends "base.html" %}
+
+{% block title %}Revision plan · {{ workspace.title }} · Agents — Study Planner{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/examintel.css') }}">
+{% endblock %}
+
+{% block main %}
+<div class="ei-page">
+    <div class="ei-crumbs">
+        <a href="{{ url_for('examintel.home') }}">Agents</a><span>/</span>
+        <a href="{{ url_for('examintel.workspace', workspace_id=workspace.id) }}">{{ workspace.title }}</a><span>/</span>
+        <span>Revision</span>
+    </div>
+
+    <div class="ei-toolbar">
+        <div>
+            <h1 class="ei-toolbar__title">Revision planner</h1>
+            <span class="ei-toolbar__meta">A dated schedule built from forecast priority, your attempts and your confidence.</span>
+        </div>
+        <div class="ei-toolbar__actions">
+            <a class="ei-btn ei-btn--ghost ei-btn--sm" href="{{ url_for('examintel.questions', workspace_id=workspace.id) }}">← Practice</a>
+            <a class="ei-btn ei-btn--ghost ei-btn--sm" href="{{ url_for('examintel.reports', workspace_id=workspace.id) }}">Reports →</a>
+        </div>
+    </div>
+
+    {% set active_tab = 'revision' %}{% include 'examintel/_wsnav.html' %}
+
+    <div class="ei-split ei-split--reverse">
+        <div class="ei-stack">
+            {% if plan %}
+            <section aria-labelledby="ei-plan-title">
+                <div class="ei-section__head">
+                    <div>
+                        <h2 class="ei-section__title" id="ei-plan-title">Your schedule</h2>
+                        <p class="ei-section__sub">Exam date {{ plan.exam_date or 'in 7 days' }} · {{ plan.hours }} hour(s) total · saved {{ plan.created_at[:10] }}</p>
+                    </div>
+                    {% if plans|length > 1 %}
+                    <form class="ei-inline" method="get" action="{{ url_for('examintel.revision', workspace_id=workspace.id) }}">
+                        <select class="ei-select" name="plan" style="width:auto" aria-label="Saved plans">
+                            {% for p in plans %}<option value="{{ p.id }}" {{ 'selected' if p.id == plan.id else '' }}>{{ p.created_at[:16]|replace('T', ' ') }}</option>{% endfor %}
+                        </select>
+                        <button class="ei-btn ei-btn--ghost ei-btn--sm" type="submit">Load</button>
+                    </form>
+                    {% endif %}
+                </div>
+                {% set days = plan['items']|fromjson %}
+                {% if days %}
+                <div class="ei-timeline">
+                    {% for day in days %}
+                    {% set day_index = loop.index0 %}
+                    <article class="ei-day">
+                        <div>
+                            <div class="ei-day__date">{{ day.label }}</div>
+                            <div class="ei-day__meta">{{ day.minutes }} min</div>
+                        </div>
+                        <div class="ei-day__list">
+                            {% for entry in day.entries %}
+                            <form class="ei-task {{ 'ei-task--done' if entry.done else '' }}" method="post"
+                                action="{{ url_for('examintel.plan_toggle', plan_id=plan.id) }}">
+                                <input type="hidden" name="index" value="{{ day_index }}">
+                                <input type="hidden" name="entry" value="{{ loop.index0 }}">
+                                <button type="submit" class="ei-btn ei-btn--ghost ei-btn--sm" aria-label="Toggle task">
+                                    {{ '✓' if entry.done else '○' }}
+                                </button>
+                                <span class="ei-task__text">
+                                    <strong>{{ entry.topic }}</strong>
+                                    {% if entry.priority %}<span class="ei-badge ei-badge--{{ entry.priority|lower }}">{{ entry.priority }}</span>{% endif %}
+                                    <br><span class="ei-hint">{{ entry.task }} · {{ entry.minutes }} min</span>
+                                </span>
+                            </form>
+                            {% endfor %}
+                        </div>
+                    </article>
+                    {% endfor %}
+                </div>
+                {% else %}
+                <div class="ei-empty"><h3 class="ei-empty__title">Empty schedule</h3></div>
+                {% endif %}
+            </section>
+            {% else %}
+            <div class="ei-empty">
+                <span class="ei-empty__icon" aria-hidden="true">▦</span>
+                <h3 class="ei-empty__title">No revision plan yet</h3>
+                <p class="ei-empty__text">Set an exam date and a weekly study budget on the right, tell the agents what you already understand, then build the plan.</p>
+            </div>
+            {% endif %}
+        </div>
+
+        <aside class="ei-stack">
+            <section class="ei-card" aria-labelledby="ei-build-title">
+                <div class="ei-card__head"><h2 class="ei-card__title" id="ei-build-title">Build a plan</h2></div>
+                <div class="ei-card__body">
+                    <form class="ei-form" method="post" action="{{ url_for('examintel.revision', workspace_id=workspace.id) }}">
+                        <div class="ei-form__row">
+                            <div class="ei-field">
+                                <label class="ei-label" for="ei-date">Exam date</label>
+                                <input class="ei-input" type="date" id="ei-date" name="exam_date">
+                            </div>
+                            <div class="ei-field">
+                                <label class="ei-label" for="ei-hours">Hours available</label>
+                                <input class="ei-input" type="number" id="ei-hours" name="hours" min="0.5" max="40" step="0.5" value="6">
+                            </div>
+                        </div>
+                        <div class="ei-field">
+                            <span class="ei-label">How well do you know each topic?</span>
+                            {% if topics %}
+                            <div class="ei-stack">
+                                {% for topic in topics %}
+                                <div class="ei-inline">
+                                    <label class="ei-label" style="flex:1" for="conf-{{ topic.id }}">{{ topic.name }}</label>
+                                    <select class="ei-select" id="conf-{{ topic.id }}" name="confidence_{{ topic.id }}" style="width:auto">
+                                        <option value="not_understood">Not yet</option>
+                                        <option value="partial" selected>Partly</option>
+                                        <option value="understood">Understood</option>
+                                    </select>
+                                </div>
+                                {% endfor %}
+                            </div>
+                            {% else %}
+                            <span class="ei-hint">No topics yet — run analysis first. A generic plan will be generated if you continue.</span>
+                            {% endif %}
+                        </div>
+                        <button class="ei-btn ei-btn--primary" type="submit">Create schedule</button>
+                        <span class="ei-hint">Topics you mark "Understood" are skipped; weak topics get extra time.</span>
+                    </form>
+                </div>
+            </section>
+
+            {% if plans %}
+            <section class="ei-card" aria-labelledby="ei-plans-title">
+                <div class="ei-card__head"><h2 class="ei-card__title" id="ei-plans-title">Saved plans</h2></div>
+                <div class="ei-card__body">
+                    <div class="ei-stack">
+                        {% for p in plans %}
+                        <a class="ei-inline ei-small" href="{{ url_for('examintel.revision', workspace_id=workspace.id, plan=p.id) }}">
+                            <span class="ei-badge {{ 'ei-badge--consider' if plan and p.id == plan.id else '' }}">Open</span>
+                            <span>{{ p.created_at[:16]|replace('T', ' ') }}</span>
+                            <span class="ei-muted ei-right">{{ p.hours }}h</span>
+                        </a>
+                        {% endfor %}
+                    </div>
+                </div>
+            </section>
+            {% endif %}
+        </aside>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+
+{% block title %}{{ document.filename }} · Agents — Study Planner{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/examintel.css') }}">
+{% endblock %}
+
+{% block main %}
+<div class="ei-page">
+    <div class="ei-crumbs">
+        <a href="{{ url_for('examintel.home') }}">Agents</a><span>/</span>
+        <a href="{{ url_for('examintel.documents', workspace_id=workspace_id) }}">Documents</a><span>/</span>
+        <span>{{ document.filename }}</span>
+    </div>
+
+    <div class="ei-toolbar">
+        <div>
+            <h1 class="ei-toolbar__title">{{ document.filename }}</h1>
+            <span class="ei-toolbar__meta">
+                {{ (document.size_bytes / 1024)|round|int }} KB · added {{ document.created_at[:10] }} ·
+                <span class="ei-badge ei-badge--{{ 'success' if document.status == 'ready' else 'warn' }}">
+                    {{ 'Text ready' if document.status == 'ready' else 'No readable text' }}
+                </span>
+            </span>
+        </div>
+        <div class="ei-toolbar__actions">
+            <a class="ei-btn ei-btn--ghost ei-btn--sm" href="{{ url_for('examintel.documents', workspace_id=workspace_id) }}">← Library</a>
+            <a class="ei-btn ei-btn--primary ei-btn--sm" href="{{ url_for('examintel.analysis_page', workspace_id=workspace_id) }}">Run analysis</a>
+        </div>
+    </div>
+
+    {% if document.note %}
+    <div class="ei-notice ei-notice--{{ 'error' if document.status != 'ready' else 'info' }}">
+        <span class="ei-notice__icon" aria-hidden="true">{{ '!' if document.status != 'ready' else 'i' }}</span>
+        <div>{{ document.note }}</div>
+    </div>
+    {% endif %}
+
+    <section aria-labelledby="ei-extract-title">
+        <div class="ei-section__head">
+            <h2 class="ei-section__title" id="ei-extract-title">Extracted text</h2>
+            <span class="ei-toolbar__meta">This is exactly what the analysis agents can see.</span>
+        </div>
+        {% if document.text_content %}
+        <pre class="ei-code">{{ document.text_content }}</pre>
+        {% else %}
+        <div class="ei-empty">
+            <h3 class="ei-empty__title">No text to preview</h3>
+            <p class="ei-empty__text">This file has no machine-readable text. Re-add the content as a TXT file to include it in analysis.</p>
+        </div>
+        {% endif %}
+    </section>
+</div>
+{% endblock %}

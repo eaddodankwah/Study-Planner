@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+
+{% block title %}Forecast · {{ workspace.title }} · Agents — Study Planner{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/examintel.css') }}">
+{% endblock %}
+
+{% block main %}
+<div class="ei-page">
+    <div class="ei-crumbs">
+        <a href="{{ url_for('examintel.home') }}">Agents</a><span>/</span>
+        <a href="{{ url_for('examintel.workspaces') }}">Workspaces</a><span>/</span>
+        <a href="{{ url_for('examintel.workspace', workspace_id=workspace.id) }}">{{ workspace.title }}</a><span>/</span>
+        <span>Forecast</span>
+    </div>
+
+    <div class="ei-toolbar">
+        <div>
+            <h1 class="ei-toolbar__title">Evidence-led forecast</h1>
+            <span class="ei-toolbar__meta">Version {{ model_version }} · ranked study priorities, not probabilities.</span>
+        </div>
+        <div class="ei-toolbar__actions">
+            <a class="ei-btn ei-btn--ghost ei-btn--sm" href="{{ url_for('examintel.exams', workspace_id=workspace.id) }}">Past exams</a>
+            <a class="ei-btn ei-btn--ghost ei-btn--sm" href="{{ url_for('examintel.revision', workspace_id=workspace.id) }}">Revision plan →</a>
+        </div>
+    </div>
+
+    {% set active_tab = 'forecast' %}{% include 'examintel/_wsnav.html' %}
+
+    <section class="ei-card" aria-labelledby="ei-fc-run-title">
+        <div class="ei-card__head">
+            <h2 class="ei-card__title" id="ei-fc-run-title">Create a forecast run</h2>
+            <span class="ei-hint">Recomputed from your current topics and extracted questions</span>
+        </div>
+        <div class="ei-card__body">
+            <form method="post" action="{{ url_for('examintel.start_forecast', workspace_id=workspace.id) }}">
+                <button class="ei-btn ei-btn--primary" type="submit">Run forecast</button>
+                <span class="ei-hint" style="margin-left:var(--space-3)">Each run is saved with its model version and limitations.</span>
+            </form>
+            {% if runs|length > 1 %}
+            <hr class="ei-divider">
+            <form class="ei-inline" method="get" action="{{ url_for('examintel.forecast', workspace_id=workspace.id) }}">
+                <label class="ei-label" for="ei-run">Saved runs</label>
+                <select class="ei-select" id="ei-run" name="run" style="width:auto">
+                    {% for run in runs %}
+                    <option value="{{ run.id }}" {{ 'selected' if selected and selected.id == run.id else '' }}>
+                        {{ run.created_at[:16]|replace('T', ' ') }} · {{ run.model_version }}
+                    </option>
+                    {% endfor %}
+                </select>
+                <button class="ei-btn ei-btn--ghost ei-btn--sm" type="submit">View run</button>
+            </form>
+            {% endif %}
+        </div>
+    </section>
+
+    {% set job_id = job_id %}{% include 'examintel/_jobstatus.html' %}
+
+    {% if selected %}
+    <section aria-labelledby="ei-ranking-title">
+        <div class="ei-section__head">
+            <div>
+                <h2 class="ei-section__title" id="ei-ranking-title">Priority ranking</h2>
+                <p class="ei-section__sub">{{ selected.summary }} · {{ selected.papers }} past paper(s), {{ selected.lectures }} lecture document(s) analysed.</p>
+            </div>
+            <div class="ei-inline">
+                <a class="ei-badge {{ '' if priority else 'ei-badge--consider' }}"
+                    href="{{ url_for('examintel.forecast', workspace_id=workspace.id, run=selected.id) }}">All</a>
+                {% for band in ['High', 'Medium', 'Consider'] %}
+                <a class="ei-badge {{ 'ei-badge--consider' if priority == band else '' }}"
+                    href="{{ url_for('examintel.forecast', workspace_id=workspace.id, run=selected.id, priority=band) }}">{{ band }}</a>
+                {% endfor %}
+            </div>
+        </div>
+
+        {% if items %}
+        <div class="ei-stack">
+            {% for item in items %}
+            <article class="ei-card">
+                <div class="ei-card__head">
+                    <div class="ei-inline">
+                        <span class="ei-badge">#{{ item.rank }}</span>
+                        <h3 class="ei-card__title">{{ item.topic_name }}</h3>
+                        <span class="ei-badge ei-badge--{{ item.priority|lower }}">{{ item.priority }} priority</span>
+                        <span class="ei-badge">{{ item.confidence }} evidence</span>
+                    </div>
+                    <span class="ei-score__value">{{ '%.0f'|format(item.score * 100) }}</span>
+                </div>
+                <div class="ei-card__body">
+                    <div class="ei-score">
+                        <span class="ei-score__track">
+                            <span class="ei-meter"><span class="ei-meter__fill ei-meter__fill--{{ item.priority|lower }}"
+                                style="display:block;width:{{ (item.score * 100)|round|int }}%"></span></span>
+                        </span>
+                    </div>
+                    <p class="ei-prose" style="margin-top:var(--space-3)">{{ item.reasoning }}</p>
+                    <div class="ei-grid ei-grid--2" style="margin-top:var(--space-3)">
+                        <div>
+                            <h4 class="ei-label">Supporting evidence</h4>
+                            <ul class="ei-list">
+                                {% for ev in item.evidence|fromjson %}<li class="ei-list__item">{{ ev.detail }}</li>{% endfor %}
+                            </ul>
+                        </div>
+                        <div>
+                            <h4 class="ei-label">How to act on it</h4>
+                            <div class="ei-notice ei-notice--info">{{ item.focus }}</div>
+                        </div>
+                    </div>
+                </div>
+            </article>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div class="ei-empty"><h3 class="ei-empty__title">No topics in this priority band</h3></div>
+        {% endif %}
+
+        <div class="ei-grid ei-grid--2" style="margin-top:var(--space-6)">
+            <details class="ei-disclosure">
+                <summary>Scoring formula ({{ model_version }})</summary>
+                <div class="ei-disclosure__body">
+                    <p>The score is a weighted sum of six signals. Weights are published, not learned, and the result is uncalibrated.</p>
+                    {% for name, weight in weights.items() %}
+                    <div class="ei-weight"><span class="ei-weight__name">{{ name|replace('_', ' ') }}</span><strong>{{ '%.0f'|format(weight * 100) }}%</strong></div>
+                    {% endfor %}
+                    <a class="ei-btn ei-btn--ghost ei-btn--sm" style="margin-top:var(--space-3)"
+                        href="{{ url_for('examintel.forecast_detail', forecast_id=selected.id) }}">Inspect full evidence trail</a>
+                </div>
+            </details>
+            <details class="ei-disclosure">
+                <summary>Limitations of this forecast</summary>
+                <div class="ei-disclosure__body"><ul>{% for item in limitations %}<li>{{ item }}</li>{% endfor %}</ul></div>
+            </details>
+        </div>
+    </section>
+    {% else %}
+    <div class="ei-empty">
+        <span class="ei-empty__icon" aria-hidden="true">◇</span>
+        <h3 class="ei-empty__title">No forecast yet</h3>
+        <p class="ei-empty__text">Analyse your documents first so there is real evidence to rank. A forecast with no sources would be a guess — so the app refuses to make one.</p>
+        <a class="ei-btn ei-btn--ghost ei-btn--sm" href="{{ url_for('examintel.analysis_page', workspace_id=workspace.id) }}">Run analysis</a>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

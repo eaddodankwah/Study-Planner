@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+
+{% block title %}Documents · {{ workspace.title }} · Agents — Study Planner{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/examintel.css') }}">
+{% endblock %}
+
+{% block main %}
+<div class="ei-page">
+    <div class="ei-crumbs">
+        <a href="{{ url_for('examintel.home') }}">Agents</a><span>/</span>
+        <a href="{{ url_for('examintel.workspaces') }}">Workspaces</a><span>/</span>
+        <a href="{{ url_for('examintel.workspace', workspace_id=workspace.id) }}">{{ workspace.title }}</a><span>/</span>
+        <span>Documents</span>
+    </div>
+
+    <div class="ei-toolbar">
+        <div>
+            <h1 class="ei-toolbar__title">Source documents</h1>
+            <span class="ei-toolbar__meta">{{ documents|length }} file(s) · text is extracted locally and stays in your workspace.</span>
+        </div>
+        <div class="ei-toolbar__actions">
+            <a class="ei-btn ei-btn--ghost ei-btn--sm" href="{{ url_for('examintel.workspace', workspace_id=workspace.id) }}">← Overview</a>
+        </div>
+    </div>
+
+    {% set active_tab = 'documents' %}{% include 'examintel/_wsnav.html' %}
+
+    <section class="ei-card" aria-labelledby="ei-upload-title">
+        <div class="ei-card__head">
+            <h2 class="ei-card__title" id="ei-upload-title">Upload material</h2>
+            <span class="ei-hint">Max {{ max_mb }} MB per file · PDF, DOCX, PPTX, TXT, CSV, JSON, PNG, JPG</span>
+        </div>
+        <div class="ei-card__body">
+            <form class="ei-form" method="post" enctype="multipart/form-data"
+                action="{{ url_for('examintel.documents', workspace_id=workspace.id) }}">
+                <label class="ei-drop" for="ei-file">
+                    <input class="sr-only" id="ei-file" type="file" name="file" required
+                        accept=".txt,.md,.csv,.json,.pdf,.docx,.pptx,.png,.jpg,.jpeg">
+                    <svg aria-hidden="true" width="36" height="36" viewBox="0 0 24 24" fill="none"
+                        stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                        <path d="M12 16V4m0 0 4 4m-4-4-4 4"></path>
+                        <path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"></path>
+                    </svg>
+                    <strong class="ei-drop__title">Choose a file to analyse</strong>
+                    <span class="ei-hint">Scanned PDFs and images are stored but reported as having no readable text — add the text as a TXT file.</span>
+                </label>
+                <div class="ei-form__row">
+                    <div class="ei-field">
+                        <label class="ei-label" for="ei-kind">Document type</label>
+                        <select class="ei-select" id="ei-kind" name="kind">
+                            <option value="">Detect from filename</option>
+                            {% for key, label in kinds.items() %}
+                            <option value="{{ key }}">{{ label }}</option>
+                            {% endfor %}
+                        </select>
+                        <span class="ei-hint">Past exams and marking schemes feed question extraction; lectures and syllabi feed topic coverage.</span>
+                    </div>
+                    <div class="ei-field" style="align-self:end">
+                        <button class="ei-btn ei-btn--primary" type="submit">Add document</button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </section>
+
+    <section aria-labelledby="ei-doc-list-title">
+        <div class="ei-section__head">
+            <div>
+                <h2 class="ei-section__title" id="ei-doc-list-title">Library</h2>
+                <p class="ei-section__sub">Filter by the role each source plays in the analysis.</p>
+            </div>
+        </div>
+        <div class="ei-inline" style="margin-bottom:var(--space-3)">
+            <a class="ei-badge {{ '' if active_kind else 'ei-badge--consider' }}"
+                href="{{ url_for('examintel.documents', workspace_id=workspace.id) }}">All</a>
+            {% for key, label in kinds.items() %}
+            <a class="ei-badge {{ 'ei-badge--consider' if active_kind == key else '' }}"
+                href="{{ url_for('examintel.documents', workspace_id=workspace.id, kind=key) }}">{{ label }}</a>
+            {% endfor %}
+        </div>
+
+        {% if documents %}
+        <div class="ei-table-wrap">
+            <table class="ei-table">
+                <thead>
+                    <tr>
+                        <th>File</th><th>Type</th><th>Size</th><th>Status</th><th>Added</th><th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for doc in documents %}
+                    {% set meta = doc.meta|fromjson %}
+                    <tr>
+                        <td>
+                            <strong>{{ doc.filename }}</strong>
+                            {% if doc.error %}<div class="ei-hint">{{ doc.error }}</div>{% endif %}
+                            {% if meta is mapping and meta.units %}
+                            <div class="ei-hint">{{ meta.units }} {{ meta.unit_label or 'units' }}</div>
+                            {% endif %}
+                        </td>
+                        <td><span class="ei-badge">{{ kinds.get(doc.kind, doc.kind) }}</span></td>
+                        <td class="ei-table__num">{{ (doc.size_bytes / 1024)|round|int }} KB</td>
+                        <td>
+                            <span class="ei-badge ei-badge--{{ 'success' if doc.status == 'ready' else 'warn' }}">
+                                {{ 'Ready' if doc.status == 'ready' else 'No text' }}
+                            </span>
+                        </td>
+                        <td class="ei-table__num ei-small ei-muted">{{ doc.created_at[:10] }}</td>
+                        <td>
+                            <div class="ei-table__actions">
+                                <a class="ei-btn ei-btn--ghost ei-btn--sm" href="{{ url_for('examintel.document_preview', document_id=doc.id) }}">Preview</a>
+                                <details>
+                                    <summary class="ei-btn ei-btn--ghost ei-btn--sm">Edit</summary>
+                                    <form class="ei-stack" style="margin-top:var(--space-2);min-width:220px"
+                                        method="post" action="{{ url_for('examintel.document_edit', document_id=doc.id) }}">
+                                        <input class="ei-input" name="filename" value="{{ doc.filename }}" maxlength="180">
+                                        <select class="ei-select" name="kind">
+                                            {% for key, label in kinds.items() %}
+                                            <option value="{{ key }}" {{ 'selected' if doc.kind == key else '' }}>{{ label }}</option>
+                                            {% endfor %}
+                                        </select>
+                                        <button class="ei-btn ei-btn--primary ei-btn--sm" type="submit">Save</button>
+                                    </form>
+                                </details>
+                                <form method="post" action="{{ url_for('examintel.document_delete', document_id=doc.id) }}"
+                                    onsubmit="return confirm('Remove this document?');">
+                                    <button class="ei-btn ei-btn--danger ei-btn--sm" type="submit">Delete</button>
+                                </form>
+                            </div>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="ei-empty">
+            <span class="ei-empty__icon" aria-hidden="true">⇧</span>
+            <h2 class="ei-empty__title">Nothing uploaded yet</h2>
+            <p class="ei-empty__text">Add a past paper and a set of lecture notes to give the agents something real to analyse.</p>
+        </div>
+        {% endif %}
+    </section>
+</div>
+{% endblock %}

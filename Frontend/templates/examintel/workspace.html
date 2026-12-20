@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+
+{% block title %}{{ workspace.title }} · Agents — Study Planner{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/examintel.css') }}">
+{% endblock %}
+
+{% block main %}
+<div class="ei-page">
+    <div class="ei-crumbs">
+        <a href="{{ url_for('examintel.home') }}">Agents</a><span>/</span>
+        <a href="{{ url_for('examintel.workspaces') }}">Workspaces</a><span>/</span>
+        <span>{{ workspace.title }}</span>
+    </div>
+
+    <div class="ei-toolbar">
+        <div>
+            <h1 class="ei-toolbar__title">{{ workspace.title }}</h1>
+            <span class="ei-toolbar__meta">
+                {{ workspace.code or 'Course' }}{% if workspace.institution %} · {{ workspace.institution }}{% endif %}
+                {% if workspace.semester %} · {{ workspace.semester }}{% endif %}
+            </span>
+        </div>
+        <div class="ei-toolbar__actions">
+            <a class="ei-btn ei-btn--ghost ei-btn--sm" href="{{ url_for('examintel.documents', workspace_id=workspace.id) }}">Add documents</a>
+            <form method="post" action="{{ url_for('examintel.start_analysis', workspace_id=workspace.id) }}">
+                <input type="hidden" name="use_ai" value="{{ '1' if ai_status.available else '0' }}">
+                <button class="ei-btn ei-btn--primary ei-btn--sm" type="submit">Run analysis</button>
+            </form>
+            <form method="post" action="{{ url_for('examintel.start_forecast', workspace_id=workspace.id) }}">
+                <button class="ei-btn ei-btn--ghost ei-btn--sm" type="submit">New forecast</button>
+            </form>
+        </div>
+    </div>
+
+    {% set active_tab = 'overview' %}{% include 'examintel/_wsnav.html' %}
+
+    <section aria-labelledby="ei-ws-stats-title">
+        <h2 class="ei-section__title sr-only" id="ei-ws-stats-title">Workspace totals</h2>
+        <div class="ei-grid ei-grid--4">
+            <div class="ei-stat">
+                <span class="ei-stat__value">{{ documents|length }}</span>
+                <span class="ei-stat__label">Documents</span>
+            </div>
+            <div class="ei-stat">
+                <span class="ei-stat__value">{{ topics|length }}</span>
+                <span class="ei-stat__label">Topics extracted</span>
+            </div>
+            <div class="ei-stat">
+                <span class="ei-stat__value">{{ questions|length }}</span>
+                <span class="ei-stat__label">Exam questions</span>
+            </div>
+            <div class="ei-stat">
+                <span class="ei-stat__value">{{ 'Ready' if forecast else 'Pending' }}</span>
+                <span class="ei-stat__label">Forecast status</span>
+                <span class="ei-stat__hint">{{ forecast.created_at[:10] if forecast else 'Run analysis first' }}</span>
+            </div>
+        </div>
+    </section>
+
+    <div class="ei-split">
+        <div class="ei-stack">
+            <section class="ei-card" aria-labelledby="ei-latest-title">
+                <div class="ei-card__head">
+                    <h2 class="ei-card__title" id="ei-latest-title">Latest forecast</h2>
+                    {% if forecast %}<span class="ei-badge ei-badge--consider">{{ forecast.model_version }}</span>{% endif %}
+                </div>
+                <div class="ei-card__body">
+                    {% if forecast and forecast_items %}
+                    <p class="ei-muted ei-prose">{{ forecast.summary }}</p>
+                    <div class="ei-stack">
+                        {% for item in forecast_items %}
+                        <div>
+                            <div class="ei-inline" style="margin-bottom:.35rem">
+                                <span class="ei-small ei-muted">#{{ item.rank }}</span>
+                                <strong>{{ item.topic_name }}</strong>
+                                <span class="ei-badge ei-badge--{{ item.priority|lower }}">{{ item.priority }}</span>
+                                <span class="ei-badge">{{ item.confidence }}</span>
+                                <span class="ei-score__value ei-right">{{ '%.0f'|format(item.score * 100) }}</span>
+                            </div>
+                            <div class="ei-meter">
+                                <div class="ei-meter__fill ei-meter__fill--{{ item.priority|lower }}"
+                                    style="width:{{ (item.score * 100)|round|int }}%"></div>
+                            </div>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    {% else %}
+                    <div class="ei-empty">
+                        <span class="ei-empty__icon" aria-hidden="true">◇</span>
+                        <h3 class="ei-empty__title">No forecast yet</h3>
+                        <p class="ei-empty__text">Upload documents, run analysis, then create a forecast to see evidence-ranked topics here.</p>
+                        <a class="ei-btn ei-btn--ghost ei-btn--sm" href="{{ url_for('examintel.documents', workspace_id=workspace.id) }}">Upload documents</a>
+                    </div>
+                    {% endif %}
+                </div>
+                {% if forecast %}
+                <div class="ei-card__foot">
+                    <a class="ei-btn ei-btn--ghost ei-btn--sm" href="{{ url_for('examintel.forecast_detail', forecast_id=forecast.id) }}">Full evidence trail</a>
+                    <a class="ei-btn ei-btn--ghost ei-btn--sm" href="{{ url_for('examintel.forecast', workspace_id=workspace.id) }}">All runs</a>
+                </div>
+                {% endif %}
+            </section>
+
+            <section class="ei-card" aria-labelledby="ei-ws-detail-title">
+                <div class="ei-card__head"><h2 class="ei-card__title" id="ei-ws-detail-title">Course detail</h2></div>
+                <div class="ei-card__body ei-prose">
+                    <p><strong>Programme:</strong> {{ workspace.programme or '—' }} · <strong>Year:</strong> {{ workspace.academic_year or '—' }}</p>
+                    <p><strong>Lecturer:</strong> {{ workspace.lecturer or '—' }}</p>
+                    {% if workspace.objectives %}
+                    <p><strong>Objectives</strong></p>
+                    <ul>{% for line in workspace.objectives.splitlines() if line.strip() %}<li>{{ line.strip() }}</li>{% endfor %}</ul>
+                    {% endif %}
+                    {% if workspace.exam_structure %}<p><strong>Exam structure:</strong> {{ workspace.exam_structure }}</p>{% endif %}
+                </div>
+                <div class="ei-card__foot">
+                    <form method="post" action="{{ url_for('examintel.workspace_delete', workspace_id=workspace.id) }}"
+                        onsubmit="return confirm('Delete this workspace and all of its ExamIntel data? This cannot be undone.');">
+                        <input class="ei-input" style="width:auto;display:inline-block" name="confirmation" placeholder="Type DELETE" aria-label="Type DELETE to confirm">
+                        <button class="ei-btn ei-btn--danger ei-btn--sm" type="submit">Delete workspace</button>
+                    </form>
+                </div>
+            </section>
+        </div>
+
+        <aside class="ei-stack">
+            <section class="ei-card" aria-labelledby="ei-start-title">
+                <div class="ei-card__head"><h2 class="ei-card__title" id="ei-start-title">Getting started</h2></div>
+                <div class="ei-card__body">
+                    <ol class="ei-muted ei-prose">
+                        <li>Upload lectures, past papers, a syllabus and any marking scheme.</li>
+                        <li>Run analysis to extract topics and questions.</li>
+                        <li>Review and correct the extracted questions.</li>
+                        <li>Create a forecast, generate practice and build a revision plan.</li>
+                    </ol>
+                    <a class="ei-btn ei-btn--ghost ei-btn--block ei-btn--sm" href="{{ url_for('examintel.questions', workspace_id=workspace.id) }}">Generate practice questions</a>
+                </div>
+            </section>
+
+            <section class="ei-card" aria-labelledby="ei-activity-title">
+                <div class="ei-card__head"><h2 class="ei-card__title" id="ei-activity-title">Recent activity</h2></div>
+                <div class="ei-card__body">
+                    {% if jobs %}
+                    <div class="ei-stack">
+                        {% for job in jobs %}
+                        <div class="ei-inline ei-small">
+                            <span class="ei-badge ei-badge--{{ 'success' if job.status == 'done' else ('error' if job.status == 'error' else 'warn') }}">{{ job.status }}</span>
+                            <span>{{ job.kind|capitalize }}</span>
+                            <span class="ei-muted ei-right">{{ job.progress }}%</span>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    {% else %}
+                    <p class="ei-muted ei-small">No jobs yet. Analysis and forecasts appear here.</p>
+                    {% endif %}
+                </div>
+            </section>
+        </aside>
+    </div>
+</div>
+{% endblock %}

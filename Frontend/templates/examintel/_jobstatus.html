@@ -1,0 +1,15 @@
+{# Live job panel. Requires `job_id` and `workspace` in context. #}
+{% if job_id %}
+<div class="ei-card" data-ei-job="{{ job_id }}" data-ei-jobs-url="{{ url_for('examintel_api.workspace_jobs', workspace_id=workspace.id) }}">
+    <div class="ei-card__head">
+        <h2 class="ei-card__title">Agent progress</h2>
+        <span class="ei-badge ei-badge--warn" data-ei-job-status>Queued</span>
+    </div>
+    <div class="ei-card__body ei-live">
+        <div class="ei-live__track"><div class="ei-live__fill" data-ei-job-bar style="width:0%"></div></div>
+        <p class="ei-muted ei-small" data-ei-job-detail>Waiting for a worker to pick up the job…</p>
+        <p class="ei-notice ei-notice--error" data-ei-job-error hidden></p>
+        <p class="ei-hint">This page updates itself. You can leave and return — results are stored in your workspace.</p>
+    </div>
+</div>
+{% endif %}

@@ -1,0 +1,137 @@
+{% extends "base.html" %}
+
+{% block title %}Past exams · {{ workspace.title }} · Agents — Study Planner{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/examintel.css') }}">
+{% endblock %}
+
+{% block main %}
+<div class="ei-page">
+    <div class="ei-crumbs">
+        <a href="{{ url_for('examintel.home') }}">Agents</a><span>/</span>
+        <a href="{{ url_for('examintel.workspaces') }}">Workspaces</a><span>/</span>
+        <a href="{{ url_for('examintel.workspace', workspace_id=workspace.id) }}">{{ workspace.title }}</a><span>/</span>
+        <span>Past exams</span>
+    </div>
+
+    <div class="ei-toolbar">
+        <div>
+            <h1 class="ei-toolbar__title">Past examination questions</h1>
+            <span class="ei-toolbar__meta">{{ questions|length }} question(s) shown · extracted from your uploaded papers and schemes.</span>
+        </div>
+        <div class="ei-toolbar__actions">
+            <a class="ei-btn ei-btn--ghost ei-btn--sm" href="{{ url_for('examintel.analysis_page', workspace_id=workspace.id) }}">Analysis</a>
+            <a class="ei-btn ei-btn--ghost ei-btn--sm" href="{{ url_for('examintel.forecast', workspace_id=workspace.id) }}">Forecast →</a>
+        </div>
+    </div>
+
+    {% set active_tab = 'exams' %}{% include 'examintel/_wsnav.html' %}
+
+    <section class="ei-card" aria-labelledby="ei-filter-title">
+        <div class="ei-card__head"><h2 class="ei-card__title" id="ei-filter-title">Filter &amp; recurrence</h2></div>
+        <div class="ei-card__body">
+            <form class="ei-form" method="get" action="{{ url_for('examintel.exams', workspace_id=workspace.id) }}">
+                <div class="ei-form__row">
+                    <div class="ei-field">
+                        <label class="ei-label" for="ei-topic">Topic</label>
+                        <select class="ei-select" id="ei-topic" name="topic_id">
+                            <option value="">All topics</option>
+                            {% for topic in topics %}<option value="{{ topic.id }}">{{ topic.name }}</option>{% endfor %}
+                        </select>
+                    </div>
+                    <div class="ei-field">
+                        <label class="ei-label" for="ei-year">Exam year</label>
+                        <select class="ei-select" id="ei-year" name="year">
+                            <option value="">All years</option>
+                            {% for y in years %}<option value="{{ y }}">{{ y }}</option>{% endfor %}
+                        </select>
+                    </div>
+                </div>
+                <div class="ei-form__row">
+                    <div class="ei-field">
+                        <label class="ei-label" for="ei-cat">Action verb</label>
+                        <select class="ei-select" id="ei-cat" name="category">
+                            <option value="">All categories</option>
+                            {% for cat in categories %}<option value="{{ cat }}">{{ cat }}</option>{% endfor %}
+                        </select>
+                    </div>
+                    <div class="ei-field" style="align-self:end">
+                        <button class="ei-btn ei-btn--primary" type="submit">Apply filters</button>
+                    </div>
+                </div>
+            </form>
+
+            {% if recurrence %}
+            <hr class="ei-divider">
+            <h3 class="ei-label">Topic recurrence across your past papers</h3>
+            <div class="ei-table-wrap" style="margin-top:var(--space-2)">
+                <table class="ei-table">
+                    <thead><tr><th>Topic</th><th>Questions</th><th>Distinct papers</th><th>Years seen</th></tr></thead>
+                    <tbody>
+                        {% for topic in topics %}
+                        {% set rec = recurrence.get(topic.id) %}
+                        <tr>
+                            <td>{{ topic.name }}</td>
+                            <td class="ei-table__num">{{ rec.questions }}</td>
+                            <td class="ei-table__num">{{ rec.papers }}</td>
+                            <td class="ei-small ei-muted">{{ rec.years|join(', ') if rec.years else '—' }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% endif %}
+        </div>
+    </section>
+
+    <section aria-labelledby="ei-questions-title">
+        <h2 class="ei-section__title" id="ei-questions-title">Question bank</h2>
+        {% if questions %}
+        <div class="ei-table-wrap" style="margin-top:var(--space-3)">
+            <table class="ei-table">
+                <thead>
+                    <tr><th>Q</th><th>Prompt</th><th>Year</th><th>Category</th><th>Level</th><th>Marks</th><th>Review</th></tr>
+                </thead>
+                <tbody>
+                    {% for q in questions %}
+                    <tr>
+                        <td class="ei-table__num"><strong>{{ q.number }}</strong></td>
+                        <td style="max-width:34rem">{{ q.prompt }}</td>
+                        <td class="ei-table__num ei-small ei-muted">{{ q.exam_year or '—' }}</td>
+                        <td><span class="ei-badge">{{ q.category }}</span></td>
+                        <td class="ei-small ei-muted">{{ q.bloom }}</td>
+                        <td class="ei-table__num">{{ q.marks or '—' }}</td>
+                        <td>
+                            <details>
+                                <summary class="ei-btn ei-btn--ghost ei-btn--sm">
+                                    {{ 'Reviewed' if q.review_status == 'reviewed' else 'Correct' }}
+                                </summary>
+                                <form class="ei-stack" style="margin-top:var(--space-2);min-width:230px"
+                                    method="post" action="{{ url_for('examintel.question_review', question_id=q.id) }}">
+                                    <select class="ei-select" name="topic_id">
+                                        <option value="">Unassigned topic</option>
+                                        {% for topic in topics %}<option value="{{ topic.id }}" {{ 'selected' if q.topic_id == topic.id else '' }}>{{ topic.name }}</option>{% endfor %}
+                                    </select>
+                                    <select class="ei-select" name="category">
+                                        {% for cat in categories %}<option value="{{ cat }}" {{ 'selected' if q.category == cat else '' }}>{{ cat }}</option>{% endfor %}
+                                    </select>
+                                    <input class="ei-input" type="number" step="0.5" min="0" max="100" name="marks" value="{{ q.marks or 0 }}" aria-label="Marks">
+                                    <button class="ei-btn ei-btn--primary ei-btn--sm" type="submit">Save correction</button>
+                                </form>
+                            </details>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="ei-empty" style="margin-top:var(--space-3)">
+            <h3 class="ei-empty__title">No questions match</h3>
+            <p class="ei-empty__text">Upload a past exam or marking scheme, run analysis, then clear the filters above.</p>
+        </div>
+        {% endif %}
+    </section>
+</div>
+{% endblock %}
