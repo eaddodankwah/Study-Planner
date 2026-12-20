@@ -39,9 +39,21 @@
     if (!window.confirm("Delete \u201C" + title + "\u201D and all its cards? This can't be undone.")) return;
     button.disabled = true;
     del("/api/stash/documents/" + encodeURIComponent(id)).then(function (res) {
-      if (!res.ok) { toast.error(res.error || "Couldn't delete the document."); return; }
+      if (!res.ok) { toast.error(res.error || "Couldn't delete the document."); button.disabled = false; return; }
       toast.success("Document deleted.");
-      window.location.reload();
+      var article = button.closest(".stash-card") || button.closest("article");
+      if (article) {
+        removeCard(article);
+        // If this was the last visible card, reload to show the server-rendered empty state.
+        if (document.querySelectorAll(".stash-card").length <= 1) {
+          article.addEventListener("animationend", function () { window.location.reload(); }, { once: true });
+        }
+      } else {
+        window.location.reload();
+      }
+    }).catch(function () {
+      toast.error("Couldn't delete the document.");
+      button.disabled = false;
     });
   });
 
