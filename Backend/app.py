@@ -687,9 +687,12 @@ def oauth_google_drive_start():
     session["gdrive_state"] = state
     session["gdrive_verifier"] = verifier
     session["gdrive_user_id"] = current_user()["id"]
+    redirect_uri_value = google_drive.redirect_uri(request.url_root)
+    # Safe to log: no secret/token, just the URI that must be registered in Google Cloud.
+    app.logger.info("Google Drive OAuth start: redirect_uri=%s", redirect_uri_value)
     url = google_drive.build_auth_url(
         client_id_value=google_drive.client_id(),
-        redirect_uri_value=google_drive.redirect_uri(request.url_root),
+        redirect_uri_value=redirect_uri_value,
         state=state,
         code_verifier=verifier,
         login_hint=(current_user() or {}).get("email"),
@@ -1512,7 +1515,19 @@ def _home_checkpoints(user, deadline_list, task_list):
 @login_required
 def oauth_google_drive_callback():
     if request.args.get("error"):
-        flash("Google Drive connection was cancelled.", "error")
+        err = (request.args.get("error") or "").strip()
+        detail = (request.args.get("error_description") or "").strip()
+        if err == "access_denied":
+            flash("Google Drive connection was cancelled.", "error")
+        elif "redirect_uri" in err or "redirect_uri" in detail:
+            flash(
+                "Google rejected the redirect URI. Register the exact redirect URI shown in Settings → Storage & Integrations "
+                "under Authorized redirect URIs for your OAuth 2.0 Web client, then try again.",
+                "error",
+            )
+        else:
+            app.logger.warning("Google Drive OAuth error=%s detail=%s", err, detail[:200])
+            flash(f"Google Drive connection failed ({err}). Please try again.", "error")
         return redirect(url_for("settings"))
     expected_state = session.pop("gdrive_state", None)
     verifier = session.pop("gdrive_verifier", None)
@@ -1563,7 +1578,13 @@ def oauth_google_drive_callback():
         flash("Google Drive connected. Your Study Planner folder is ready.", "success")
     except google_drive.DriveError as exc:
         db.log_audit(user["id"], "google_drive_connect_failed", str(exc)[:200])
-        flash(str(exc), "error")
+        msg = str(exc)
+        if "redirect_uri" in (getattr(exc, "code", "") or "") or "redirect_uri" in msg:
+            msg = (
+                "Google rejected the redirect URI. Register the exact redirect URI shown in Settings → Storage & Integrations "
+                "under Authorized redirect URIs for your OAuth 2.0 Web client, then try again."
+            )
+        flash(msg, "error")
     except Exception as exc:
         db.log_audit(user["id"], "google_drive_connect_failed", "unexpected")
         flash("Could not connect Google Drive. Please try again.", "error")

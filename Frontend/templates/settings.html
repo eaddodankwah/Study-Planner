@@ -494,6 +494,17 @@
         {% endif %}
         <p class="text-muted" style="margin-top:.75rem;">Privacy: Study Planner uses Google Drive only for files it creates/uploads for you and files you explicitly select via Google Picker. You can disconnect at any time. Disconnecting removes the connection and local resource references from Study Planner; it does not delete files in your Google Drive.</p>
         {% if google_drive_configured %}
+        {% if not (google_drive_connection and google_drive_connection.connected) %}
+        <div class="settings-row" style="align-items:flex-start;">
+            <div class="settings-row__copy">
+                <strong>Redirect URI to register in Google Cloud Console</strong>
+                <small><code id="gdrive-redirect-uri">{{ google_drive_redirect_uri }}</code></small>
+                <small class="text-muted">Google Cloud Console → APIs &amp; Services → Credentials → your OAuth 2.0 Client (Web application) → <em>Authorized redirect URIs</em> → add this exact value (no trailing slash). If Google shows <strong>redirect_uri_mismatch</strong>, this value is missing or different there.</small>
+            </div>
+            <button class="button button--small button--ghost" type="button" data-copy-uri="{{ google_drive_redirect_uri }}"
+                onclick="var b=this;navigator.clipboard.writeText(b.dataset.copyUri).then(function(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy';},1500);}).catch(function(){b.textContent='Copy failed';});">Copy</button>
+        </div>
+        {% endif %}
         <details style="margin-top:.75rem;"><summary class="text-muted">Google Drive setup details</summary>
             <p class="text-muted" style="margin-top:.5rem;">Authorized redirect URI to register in Google Cloud Console: <code>{{ google_drive_redirect_uri }}</code></p>
             <p class="text-muted">Requested scopes: <code>{{ google_drive_scopes }}</code></p>
