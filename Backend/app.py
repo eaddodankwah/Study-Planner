@@ -1990,7 +1990,8 @@ def subject(slug):
         google_drive_configured=google_drive.configured(),
         drive_categories=google_drive.RESOURCE_CATEGORIES,
         google_drive_picker_key=google_drive.picker_api_key(),
-        google_drive_app_id=(os.environ.get("GOOGLE_APP_ID") or google_drive.client_id().split('-')[0] if google_drive.client_id() else ""),
+        google_client_id=get_google_client_id(),
+        google_drive_app_id=(os.environ.get("GOOGLE_APP_ID") or google_drive.client_id().split("-")[0] if google_drive.client_id() else ""),
         google_drive_scope="https://www.googleapis.com/auth/drive.file",
     )
 
