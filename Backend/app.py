@@ -1602,7 +1602,7 @@ def oauth_google_drive_callback():
             flash("Google did not provide a reusable Drive authorization. Please remove app access in your Google Account and connect again.", "error")
             return redirect(url_for("settings"))
         expires_in = int(token.get("expires_in") or 3600)
-        google_drive.upsert_connection(
+        saved = google_drive.upsert_connection(
             user["id"],
             google_account_id=sub,
             google_email=email,
@@ -1611,10 +1611,16 @@ def oauth_google_drive_callback():
             scopes=token.get("scope") or " ".join(google_drive.SCOPES),
             status="connected",
         )
-        # Ensure root folder exists (idempotent)
-        access = google_drive.get_access_token(user["id"])
-        google_drive.ensure_root_folder(user["id"], access)
-        google_drive.ensure_sync_state(user["id"], google_drive.get_connection(user["id"])["id"])
+        try:
+            # Ensure root folder and sync bookkeeping exist (idempotent).
+            access = google_drive.get_access_token(user["id"])
+            google_drive.ensure_root_folder(user["id"], access)
+            google_drive.ensure_sync_state(user["id"], saved["id"])
+        except Exception as setup_exc:
+            # Do not leave a half-initialised connection looking healthy.
+            detail = str(setup_exc) if isinstance(setup_exc, google_drive.DriveError) else "Google Drive setup did not finish."
+            google_drive.mark_connection_status(user["id"], "error", detail)
+            raise
         db.log_audit(user["id"], "google_drive_connected", email)
         flash("Google Drive connected. Your Study Planner folder is ready.", "success")
     except google_drive.DriveError as exc:
@@ -1626,9 +1632,10 @@ def oauth_google_drive_callback():
                 "under Authorized redirect URIs for your OAuth 2.0 Web client, then try again."
             )
         flash(msg, "error")
-    except Exception as exc:
+    except Exception:
         db.log_audit(user["id"], "google_drive_connect_failed", "unexpected")
-        flash("Could not connect Google Drive. Please try again.", "error")
+        app.logger.exception("Google Drive OAuth callback setup failed")
+        flash("Google Drive setup did not finish. Please reconnect Google Drive and try again.", "error")
     return redirect(url_for("settings"))
 
 
@@ -1768,6 +1775,7 @@ def api_drive_upload():
         code = 401 if exc.reauth else 400
         return jsonify({"ok": False, "error": str(exc), "reauth": exc.reauth}), code
     except Exception:
+        app.logger.exception("Google Drive upload failed")
         return jsonify({"ok": False, "error": "Upload failed. Please try again."}), 500
 
 
@@ -1800,6 +1808,9 @@ def api_drive_import():
     except google_drive.DriveError as exc:
         code = 401 if exc.reauth else 400
         return jsonify({"ok": False, "error": str(exc), "reauth": exc.reauth}), code
+    except Exception:
+        app.logger.exception("Google Drive import failed")
+        return jsonify({"ok": False, "error": "Import failed. Please try again."}), 500
 
 
 @app.post("/api/drive/resources/<resource_id>/rename")
@@ -1817,6 +1828,9 @@ def api_drive_rename(resource_id):
     except google_drive.DriveError as exc:
         code = 401 if exc.reauth else 400
         return jsonify({"ok": False, "error": str(exc)}), code
+    except Exception:
+        app.logger.exception("Google Drive rename failed")
+        return jsonify({"ok": False, "error": "Rename failed. Please try again."}), 500
 
 
 @app.post("/api/drive/resources/<resource_id>/move")
@@ -1837,6 +1851,9 @@ def api_drive_move(resource_id):
     except google_drive.DriveError as exc:
         code = 401 if exc.reauth else 400
         return jsonify({"ok": False, "error": str(exc)}), code
+    except Exception:
+        app.logger.exception("Google Drive move failed")
+        return jsonify({"ok": False, "error": "Move failed. Please try again."}), 500
 
 
 @app.post("/api/drive/resources/<resource_id>/remove")
@@ -1849,6 +1866,9 @@ def api_drive_remove_reference(resource_id):
         return jsonify({"ok": True})
     except google_drive.DriveError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception:
+        app.logger.exception("Google Drive remove reference failed")
+        return jsonify({"ok": False, "error": "Remove failed. Please try again."}), 500
 
 
 @app.post("/api/drive/resources/<resource_id>/delete")
@@ -1866,6 +1886,9 @@ def api_drive_delete_resource(resource_id):
     except google_drive.DriveError as exc:
         code = 401 if exc.reauth else 400
         return jsonify({"ok": False, "error": str(exc)}), code
+    except Exception:
+        app.logger.exception("Google Drive delete failed")
+        return jsonify({"ok": False, "error": "Delete failed. Please try again."}), 500
 
 
 @app.get("/api/drive/resources/<resource_id>/preview")
@@ -1891,6 +1914,9 @@ def api_drive_preview(resource_id):
     except google_drive.DriveError as exc:
         code = 401 if exc.reauth else 400
         return jsonify({"ok": False, "error": str(exc)}), code
+    except Exception:
+        app.logger.exception("Google Drive preview failed")
+        return jsonify({"ok": False, "error": "Preview failed. Please try again."}), 500
 
 
 @app.get("/api/drive/resources/<resource_id>/download")
@@ -1910,6 +1936,9 @@ def api_drive_download(resource_id):
     except google_drive.DriveError as exc:
         code = 401 if exc.reauth else 400
         return jsonify({"ok": False, "error": str(exc)}), code
+    except Exception:
+        app.logger.exception("Google Drive download failed")
+        return jsonify({"ok": False, "error": "Download failed. Please try again."}), 500
 
 
 @app.post("/api/drive/sync")
@@ -1922,6 +1951,9 @@ def api_drive_sync():
     except google_drive.DriveError as exc:
         code = 401 if exc.reauth else 400
         return jsonify({"ok": False, "error": str(exc), "reauth": exc.reauth}), code
+    except Exception:
+        app.logger.exception("Google Drive sync failed")
+        return jsonify({"ok": False, "error": "Sync failed. Please try again."}), 500
 
 @app.get("/subject/<slug>")
 @login_required

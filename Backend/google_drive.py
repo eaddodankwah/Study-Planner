@@ -303,6 +303,35 @@ def mark_connection_status(user_id, status, last_error=None):
     )
 
 
+def ensure_sync_state(user_id, connection_id):
+    """Return the user's sync-state row, creating/updating it when needed."""
+    row = db._query_one("SELECT id FROM drive_sync_state WHERE user_id=?", (user_id,))
+    now = _now_iso()
+    if row:
+        db._execute(
+            "UPDATE drive_sync_state SET connection_id=?, updated_at=? WHERE user_id=?",
+            (connection_id, now, user_id),
+        )
+        return row["id"]
+    rid = uuid.uuid4().hex
+    try:
+        db._execute(
+            "INSERT INTO drive_sync_state (id,user_id,connection_id,sync_status,updated_at) VALUES (?,?,?,?,?)",
+            (rid, user_id, connection_id, "idle", now),
+        )
+    except Exception:
+        # A concurrent request or worker may have created the row first.
+        existing = db._query_one("SELECT id FROM drive_sync_state WHERE user_id=?", (user_id,))
+        if not existing:
+            raise
+        rid = existing["id"]
+        db._execute(
+            "UPDATE drive_sync_state SET connection_id=?, updated_at=? WHERE user_id=?",
+            (connection_id, now, user_id),
+        )
+    return rid
+
+
 def disconnect_connection(user_id, *, revoke=True):
     row = get_connection(user_id)
     if not row:
@@ -671,7 +700,7 @@ def upsert_resource(user_id, connection_id, *, google_file_id, title, descriptio
         else:
             rid = uuid.uuid4().hex
             conn.execute(
-                "INSERT INTO academic_resources (id,user_id,connection_id,google_file_id,google_parent_folder_id,title,description,mime_type,file_size,academic_year,semester,course_id,course_code,category,web_view_link,thumbnail_link,source,status,last_modified_time,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO academic_resources (id,user_id,connection_id,google_file_id,google_parent_folder_id,title,description,mime_type,file_size,academic_year,semester,course_id,course_code,category,web_view_link,thumbnail_link,source,status,last_modified_time,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (rid, user_id, connection_id, google_file_id, google_parent_folder_id, title, description, mime_type, file_size, academic_year, semester, course_id, course_code, category, web_view_link, thumbnail_link, source, status, last_modified_time, now, now),
             )
         conn.commit()

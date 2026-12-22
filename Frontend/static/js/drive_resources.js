@@ -135,14 +135,19 @@
 
   async function importFromDrive(){
     try {
+      if (!cfg.pickerApiKey) {
+        setStatus('Google Picker is not configured yet. Add GOOGLE_PICKER_API_KEY to the server environment.', true);
+        return;
+      }
       setStatus('Opening Google Picker…');
       await ensurePicker();
       const tok = await api('/api/drive/picker-token');
       const oauthToken = tok.access_token;
       const view = new google.picker.DocsView().setIncludeFolders(false).setSelectFolderEnabled(false);
       const picker = new google.picker.PickerBuilder()
-        .setDeveloperKey(cfg.pickerApiKey || '')
+        .setDeveloperKey(cfg.pickerApiKey)
         .setAppId(cfg.appId || '')
+        .setOrigin(window.location.origin)
         .setOAuthToken(oauthToken)
         .addView(view)
         .addView(new google.picker.DocsUploadView())
