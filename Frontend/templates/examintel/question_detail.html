@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}Practice question ? Agents ? Study Planner{% endblock %}
+{% block title %}Practice question · Agents — Study Planner{% endblock %}
 
 {% block head %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/examintel.css') }}">
@@ -18,10 +18,10 @@
     <div class="ei-toolbar">
         <div>
             <h1 class="ei-toolbar__title">Answer &amp; feedback</h1>
-            <span class="ei-toolbar__meta">Marked against a rubric ? automated educational feedback, not an official grade.</span>
+            <span class="ei-toolbar__meta">Marked against a rubric — automated educational feedback, not an official grade.</span>
         </div>
         <div class="ei-toolbar__actions">
-            <a class="ei-btn ei-btn--ghost ei-btn--sm" href="{{ url_for('examintel.questions', workspace_id=workspace.id) }}">? All questions</a>
+            <a class="ei-btn ei-btn--ghost ei-btn--sm" href="{{ url_for('examintel.questions', workspace_id=workspace.id) }}">← All questions</a>
         </div>
     </div>
 
@@ -34,7 +34,7 @@
                         <span class="ei-badge ei-badge--consider">{{ question.difficulty }}</span>
                         {% if question.topic_name %}<span class="ei-tag">{{ question.topic_name }}</span>{% endif %}
                     </div>
-                    <span class="ei-small ei-muted">{{ question.marks }} marks ? {{ question.time_minutes }} min</span>
+                    <span class="ei-small ei-muted">{{ question.marks }} marks · {{ question.time_minutes }} min</span>
                 </div>
                 <div class="ei-card__body">
                     <p class="ei-prose" id="ei-q-title" style="font-size:var(--text-h3)">{{ question.prompt }}</p>
@@ -59,7 +59,7 @@
                         <div class="ei-field">
                             <label class="ei-label" for="ei-answer">Write your answer</label>
                             <textarea class="ei-textarea ei-textarea--tall" id="ei-answer" name="answer"
-                                maxlength="12000" placeholder="Structure your answer around the rubric points?">{{ answer }}</textarea>
+                                maxlength="12000" placeholder="Structure your answer around the rubric points…">{{ answer }}</textarea>
                         </div>
                         <label class="ei-inline ei-small">
                             <input type="checkbox" name="use_ai" value="1" {{ 'checked' if ai_status.available else 'disabled' }}>
