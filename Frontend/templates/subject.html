@@ -139,8 +139,8 @@
                 <p class="text-muted">No legacy materials uploaded yet.</p>
                 {% endif %}
             </section>
-            <script src="{{ url_for('static', filename='js/drive_resources.js') }}"></script>
             <script>window.__DRIVE_CONFIG__ = {{ {'connected': google_drive_connected, 'configured': google_drive_configured, 'pickerApiKey': google_drive_picker_key, 'clientId': google_client_id, 'appId': google_drive_app_id, 'scope': google_drive_scope} | tojson }};</script>
+            <script src="{{ url_for('static', filename='js/drive_resources.js') }}"></script>
             {% endif %}
 
             {% if active_tool == 'collab' %}
