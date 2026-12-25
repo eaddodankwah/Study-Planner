@@ -19,6 +19,11 @@ services:
       # Required
       - key: SECRET_KEY
         generateValue: true
+      # Optional dedicated Google Drive refresh-token encryption key. If unset,
+      # the generated SECRET_KEY is used. Set a random value of at least 32 chars
+      # to keep token encryption independent from Flask session signing.
+      - key: GOOGLE_TOKEN_ENCRYPTION_KEY
+        sync: false
       # Google sign-in / Google Drive: set both here (Render Dashboard ->
       # Environment) so the app shows "Continue with Google" for everyone with
       # no in-app setup. Create a Web application OAuth client and register

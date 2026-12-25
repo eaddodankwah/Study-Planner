@@ -35,8 +35,8 @@ DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3"
 DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
 SCOPES = ["openid", "email", "profile", DRIVE_SCOPE]
 
-# Conservative allow-list for uploads served through this app.
-ALLOWED_MIME_PREFIXES = ("image/", "text/", "video/", "audio/")
+# Exact MIME allow-list; broad text/image prefixes would admit active formats
+# such as HTML and SVG.
 ALLOWED_MIME_TYPES = {
     "application/pdf",
     "application/msword",
@@ -51,6 +51,23 @@ ALLOWED_MIME_TYPES = {
     "application/json",
     "application/zip",
     "application/x-zip-compressed",
+    "text/plain",
+    "text/markdown",
+    "text/csv",
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "video/mp4",
+}
+PREVIEW_MIME_TYPES = {
+    "application/pdf",
+    "text/plain",
+    "text/csv",
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
 }
 MAX_UPLOAD_BYTES = int(os.environ.get("GOOGLE_DRIVE_MAX_UPLOAD_BYTES", str(25 * 1024 * 1024)))
 RESOURCE_CATEGORIES = ["Lecture Notes", "Textbooks", "Past Questions", "Assignments", "Personal Notes", "Other Resources"]
@@ -88,12 +105,23 @@ def picker_api_key():
 
 
 def token_encryption_key():
-    # Dedicated key preferred; falls back to SECRET_KEY-derived key via db helpers.
     return (os.environ.get("GOOGLE_TOKEN_ENCRYPTION_KEY") or "").strip()
 
 
+def token_encryption_configured():
+    dedicated = token_encryption_key()
+    flask_secret = (os.environ.get("SECRET_KEY") or "").strip()
+    secret = dedicated or flask_secret
+    return (
+        len(flask_secret.encode("utf-8")) >= 32
+        and flask_secret != "study-planner-dev-secret"
+        and len(secret.encode("utf-8")) >= 32
+        and secret != "study-planner-dev-secret"
+    )
+
+
 def configured():
-    return bool(client_id() and client_secret())
+    return bool(client_id() and client_secret() and token_encryption_configured())
 
 
 def redirect_uri(request_url_root):
@@ -105,14 +133,25 @@ def redirect_uri(request_url_root):
 
 
 # ------------------------------------------------------------- crypto
-# Reuse the app's SECRET_KEY-derived cipher for refresh tokens. If a dedicated
-# GOOGLE_TOKEN_ENCRYPTION_KEY is configured, derive from it instead.
+# A dedicated key is preferred; otherwise use an explicitly configured strong
+# SECRET_KEY to preserve existing deployments without accepting the dev default.
 
 def _secret_bytes():
     dedicated = token_encryption_key()
-    if dedicated:
-        return dedicated.encode("utf-8")
-    return (os.environ.get("SECRET_KEY") or "study-planner-dev-secret").encode("utf-8")
+    flask_secret = (os.environ.get("SECRET_KEY") or "").strip()
+    secret = dedicated or flask_secret
+    if (
+        len(flask_secret.encode("utf-8")) < 32
+        or flask_secret == "study-planner-dev-secret"
+        or len(secret.encode("utf-8")) < 32
+        or secret == "study-planner-dev-secret"
+    ):
+        raise RuntimeError(
+            "Google Drive token encryption requires a strong, explicitly "
+            "configured SECRET_KEY and either that key or a separate "
+            "GOOGLE_TOKEN_ENCRYPTION_KEY."
+        )
+    return secret.encode("utf-8")
 
 
 def _cipher_key():
@@ -276,6 +315,16 @@ def get_connection_masked(user_id):
 def upsert_connection(user_id, *, google_account_id, google_email, refresh_token=None, access_token_expiry=None, scopes=None, status="connected"):
     existing = get_connection(user_id)
     now = _now_iso()
+    if (
+        existing
+        and existing.get("google_account_id") != google_account_id
+        and not refresh_token
+    ):
+        raise DriveError(
+            "Google did not provide a refresh token for the new account. "
+            "Disconnect the previous account and reconnect.",
+            status=409,
+        )
     enc = encrypt_token(refresh_token) if refresh_token else (existing.get("encrypted_refresh_token") if existing else None)
     conn = db._conn_context()
     try:
@@ -762,7 +811,7 @@ def allowed_upload(filename, mime_type):
     if not mt:
         guessed = mimetypes.guess_type(filename or "")[0]
         mt = (guessed or "").lower()
-    return (mt.startswith(ALLOWED_MIME_PREFIXES) or mt in ALLOWED_MIME_TYPES or ext in {"md","csv","txt"})
+    return mt in ALLOWED_MIME_TYPES
 
 
 def upload_resource(user_id, *, course, file_storage, category, description="", academic_year="", semester=""):
@@ -846,6 +895,11 @@ def preview_resource(user_id, resource_id):
     # Google Docs editors: export/preview via webViewLink; for binary, proxy bytes.
     if mime.startswith("application/vnd.google-apps"):
         return {"kind": "link", "url": meta.get("webViewLink") or row.get("web_view_link"), "meta": meta}
+    if mime not in PREVIEW_MIME_TYPES:
+        raise DriveError(
+            "Preview is not available for this file type. Use Download instead.",
+            status=415,
+        )
     # proxy for common previewable types
     return {"kind": "proxy", "meta": meta, "mime_type": mime, "name": meta.get("name") or row.get("title")}
 

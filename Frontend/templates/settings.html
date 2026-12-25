@@ -474,7 +474,8 @@
                 <strong>Google Drive</strong>
                 <small>
                     {% if not google_drive_configured %}
-                        Not configured on this server yet. Add Google OAuth credentials to enable Drive connection.
+                        Not configured on this server yet. Add Google OAuth credentials and a strong SECRET_KEY
+                        (optionally GOOGLE_TOKEN_ENCRYPTION_KEY) to enable Drive connection.
                     {% elif google_drive_connection and google_drive_connection.connected %}
                         Connected as {{ google_drive_connection.google_email or 'Google account' }}.
                     {% elif google_drive_connection and google_drive_connection.status == 'reauth_required' %}
@@ -489,9 +490,9 @@
             <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;">
                 {% if google_drive_configured %}
                     {% if google_drive_connection and google_drive_connection.connected %}
-                        <form method="post" action="{{ url_for('google_drive_sync_now') }}"><button class="button button--small button--ghost" type="submit">Sync now</button></form>
-                        <form method="post" action="{{ url_for('google_drive_ensure_folders') }}"><button class="button button--small button--ghost" type="submit">Create course folders</button></form>
-                        <form method="post" action="{{ url_for('google_drive_disconnect') }}" onsubmit="return confirm('Disconnect Google Drive? Files already in your Google Drive will NOT be deleted.');"><button class="button button--small button--ghost" type="submit">Disconnect</button></form>
+                        <form method="post" action="{{ url_for('google_drive_sync_now') }}"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><button class="button button--small button--ghost" type="submit">Sync now</button></form>
+                        <form method="post" action="{{ url_for('google_drive_ensure_folders') }}"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><button class="button button--small button--ghost" type="submit">Create course folders</button></form>
+                        <form method="post" action="{{ url_for('google_drive_disconnect') }}" onsubmit="return confirm('Disconnect Google Drive? Files already in your Google Drive will NOT be deleted.');"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><button class="button button--small button--ghost" type="submit">Disconnect</button></form>
                     {% else %}
                         <a class="button button--small" href="{{ url_for('oauth_google_drive_start') }}">Connect Google Drive</a>
                     {% endif %}

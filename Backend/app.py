@@ -14,12 +14,14 @@ import json
 import math
 import os
 import re
+import secrets
 import time
 import uuid
 
 from flask import (
     Flask,
     Response,
+    abort,
     flash,
     jsonify,
     redirect,
@@ -132,6 +134,45 @@ app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
 # Secret key for session cookies. In production, move this to an env variable.
 app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "study-planner-dev-secret")
+
+
+def _csrf_token():
+    token = session.get("_csrf_token")
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session["_csrf_token"] = token
+    return token
+
+
+app.jinja_env.globals["csrf_token"] = _csrf_token
+
+
+@app.before_request
+def validate_sensitive_post_csrf():
+    protected_path = (
+        request.path == "/settings/signin"
+        or request.path.startswith("/settings/google-drive/")
+        or request.path.startswith("/api/drive/")
+    )
+    if (
+        request.method not in {"POST", "PUT", "PATCH", "DELETE"}
+        or not protected_path
+        or not session.get("user_id")
+    ):
+        return None
+
+    expected = session.get("_csrf_token")
+    supplied = request.headers.get("X-CSRF-Token") or request.form.get("_csrf_token")
+    if (
+        not expected
+        or not supplied
+        or not hmac.compare_digest(expected.encode("utf-8"), supplied.encode("utf-8"))
+    ):
+        if request.path.startswith("/api/drive/"):
+            return jsonify({"ok": False, "error": "CSRF validation failed."}), 400
+        abort(400, description="CSRF validation failed.")
+    return None
+
 
 # Every course/subject link anywhere goes through courses.course_url, exposed
 # to templates as a global so call sites can't drift into inline url_for.
@@ -677,7 +718,12 @@ def _drive_courses_for_user(user_id):
 def oauth_google_drive_start():
     """Start Google Drive OAuth (connects Drive to the signed-in user)."""
     if not google_drive.configured():
-        flash("Google Drive isn't configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in environment settings.", "error")
+        flash(
+            "Google Drive needs GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and a "
+            "strong SECRET_KEY (optionally with GOOGLE_TOKEN_ENCRYPTION_KEY) "
+            "in environment settings.",
+            "error",
+        )
         return redirect(url_for("settings"))
     if not google_drive.client_secret():
         # drive.file + offline refresh requires confidential web client
@@ -788,12 +834,14 @@ def settings_password():
 @app.post("/settings/signin")
 @login_required
 def settings_signin():
-    """Save or remove the Google OAuth Client ID + secret (app-level setup).
+    """Save or remove the Google OAuth Client ID + secret (admin-only app setup).
 
     When Google sign-in is configured through the hosting environment
     (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET), the in-app form is locked so the
     Render dashboard stays the single source of truth for everyone.
     """
+    if not _is_admin():
+        abort(403)
     if google_configured_via_env():
         flash(
             "Google sign-in is managed in your hosting environment "
@@ -1910,9 +1958,19 @@ def api_drive_preview(resource_id):
             for chunk in resp.iter_content(chunk_size=65536):
                 if chunk:
                     yield chunk
-        return Response(stream_with_context(generate()), mimetype=mime, headers={"Content-Disposition": f"inline; filename=\"{(result.get('name') or 'file').replace('\"','')}\""})
+        safe_name = secure_filename(result.get("name") or "preview") or "preview"
+        return Response(
+            stream_with_context(generate()),
+            mimetype=mime,
+            headers={
+                "Content-Disposition": f'inline; filename="{safe_name}"',
+                "Content-Security-Policy": "sandbox; default-src 'none'; object-src 'none'; base-uri 'none'",
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "no-store",
+            },
+        )
     except google_drive.DriveError as exc:
-        code = 401 if exc.reauth else 400
+        code = 401 if exc.reauth else (exc.status or 400)
         return jsonify({"ok": False, "error": str(exc)}), code
     except Exception:
         app.logger.exception("Google Drive preview failed")

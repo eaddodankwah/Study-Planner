@@ -248,6 +248,12 @@ def google_test_client():
     return c
 
 
+def csrf_form_data(client, values=None):
+    with client.session_transaction() as session:
+        token = session.setdefault("_csrf_token", "test-csrf-token")
+    return {"_csrf_token": token, **(values or {})}
+
+
 class PasswordMethodTest(unittest.TestCase):
     def setUp(self):
         _reset()
@@ -326,19 +332,25 @@ def make_hash(value):
 class SigninConfigTest(unittest.TestCase):
     def setUp(self):
         _reset()
+        import app as app_mod
+
+        self.admin_patch = mock.patch.object(app_mod, "is_admin_email", return_value=True)
+        self.admin_mock = self.admin_patch.start()
         db.create_user("cfg-user", "Cfg", "cfg@example.com", "hash")
         self.client = google_test_client()
         with self.client.session_transaction() as s:
             s["user_id"] = "cfg-user"
             s["user_name"] = "Cfg"
+            s["_csrf_token"] = "test-csrf-token"
 
     def tearDown(self):
+        self.admin_patch.stop()
         _reset()
 
     def test_invalid_client_id_rejected(self):
         r = self.client.post(
             "/settings/signin",
-            data={"google_client_id": "not a valid id!"},
+            data=csrf_form_data(self.client, {"google_client_id": "not a valid id!"}),
             follow_redirects=True,
         )
         self.assertIn("Client ID (they end in", r.get_data(as_text=True))
@@ -346,13 +358,17 @@ class SigninConfigTest(unittest.TestCase):
     def test_valid_client_id_saved_and_removed(self):
         r = self.client.post(
             "/settings/signin",
-            data={"google_client_id": CLIENT_ID},
+            data=csrf_form_data(self.client, {"google_client_id": CLIENT_ID}),
             follow_redirects=True,
         )
         self.assertIn("Google sign-in is set up", r.get_data(as_text=True))
         self.assertEqual(db.get_app_config("google_client_id"), CLIENT_ID)
         self.assertEqual(db.get_app_config("google_client_secret"), "")
-        r = self.client.post("/settings/signin", data={"remove": "1"}, follow_redirects=True)
+        r = self.client.post(
+            "/settings/signin",
+            data=csrf_form_data(self.client, {"remove": "1"}),
+            follow_redirects=True,
+        )
         self.assertIn("Google sign-in removed", r.get_data(as_text=True))
         self.assertEqual(db.get_app_config("google_client_id"), "")
         self.assertEqual(db.get_app_config("google_client_secret"), "")
@@ -360,22 +376,49 @@ class SigninConfigTest(unittest.TestCase):
     def test_client_secret_saved_and_removed_with_id(self):
         r = self.client.post(
             "/settings/signin",
-            data={"google_client_id": CLIENT_ID, "google_client_secret": "GOCSPX-abc123"},
+            data=csrf_form_data(
+                self.client,
+                {"google_client_id": CLIENT_ID, "google_client_secret": "GOCSPX-abc123"},
+            ),
             follow_redirects=True,
         )
         self.assertIn("Google sign-in is set up", r.get_data(as_text=True))
         self.assertEqual(db.get_app_config("google_client_id"), CLIENT_ID)
         self.assertEqual(db.get_app_config("google_client_secret"), "GOCSPX-abc123")
-        r = self.client.post("/settings/signin", data={"remove": "1"}, follow_redirects=True)
+        r = self.client.post(
+            "/settings/signin",
+            data=csrf_form_data(self.client, {"remove": "1"}),
+            follow_redirects=True,
+        )
         self.assertEqual(db.get_app_config("google_client_secret"), "")
 
     def test_malformed_secret_rejected(self):
         r = self.client.post(
             "/settings/signin",
-            data={"google_client_id": CLIENT_ID, "google_client_secret": "has spaces not allowed!"},
+            data=csrf_form_data(
+                self.client,
+                {"google_client_id": CLIENT_ID, "google_client_secret": "has spaces not allowed!"},
+            ),
             follow_redirects=True,
         )
         self.assertIn("valid Google OAuth Client Secret", r.get_data(as_text=True))
+        self.assertEqual(db.get_app_config("google_client_id"), "")
+
+    def test_signin_settings_requires_csrf_token(self):
+        r = self.client.post(
+            "/settings/signin",
+            data={"google_client_id": CLIENT_ID},
+        )
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(db.get_app_config("google_client_id"), "")
+
+    def test_signin_settings_requires_admin(self):
+        self.admin_mock.return_value = False
+        r = self.client.post(
+            "/settings/signin",
+            data=csrf_form_data(self.client, {"google_client_id": CLIENT_ID}),
+        )
+        self.assertEqual(r.status_code, 403)
         self.assertEqual(db.get_app_config("google_client_id"), "")
 
 
@@ -421,14 +464,16 @@ class EnvConfigTest(unittest.TestCase):
         with client.session_transaction() as s:
             s["user_id"] = "cfg-env"
             s["user_name"] = "Cfg"
+            s["_csrf_token"] = "test-csrf-token"
         with mock.patch.dict(
             os.environ, {"GOOGLE_CLIENT_ID": "env-id.apps.googleusercontent.com"}, clear=False
         ):
-            r = client.post(
-                "/settings/signin",
-                data={"google_client_id": CLIENT_ID},
-                follow_redirects=True,
-            )
+            with mock.patch.object(self.app_mod, "is_admin_email", return_value=True):
+                r = client.post(
+                    "/settings/signin",
+                    data=csrf_form_data(client, {"google_client_id": CLIENT_ID}),
+                    follow_redirects=True,
+                )
             self.assertIn("hosting environment", r.get_data(as_text=True))
             self.assertEqual(db.get_app_config("google_client_id"), "")
 
