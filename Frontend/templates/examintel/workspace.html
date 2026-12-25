@@ -116,7 +116,7 @@
                 </div>
                 <div class="ei-card__foot">
                     <form method="post" action="{{ url_for('examintel.workspace_delete', workspace_id=workspace.id) }}"
-                        onsubmit="return confirm('Delete this workspace and all of its ExamIntel data? This cannot be undone.');">
+                        onsubmit="return confirm('Permanently delete this workspace and all of its ExamIntel data? This cannot be undone.');">
                         <input class="ei-input" style="width:auto;display:inline-block" name="confirmation" placeholder="Type DELETE" aria-label="Type DELETE to confirm">
                         <button class="ei-btn ei-btn--danger ei-btn--sm" type="submit">Delete workspace</button>
                     </form>

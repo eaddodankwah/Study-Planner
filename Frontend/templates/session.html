@@ -96,7 +96,7 @@
                     <form method="POST" action="{{ url_for('session_delete', session_id=s.id) }}" class="inline-form">
                         <input type="hidden" name="back" value="{{ url_for('session_page') }}">
                         <button type="submit" class="button button--ghost"
-                            data-confirm="Delete this focus session record? This action cannot be undone.">Delete</button>
+                            data-confirm="Delete this focus session record permanently? This action cannot be undone.">Delete</button>
                     </form>
                 </td>
             </tr>

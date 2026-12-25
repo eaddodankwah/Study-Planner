@@ -270,7 +270,7 @@
   document.addEventListener("click", function (event) {
     var mark = event.target.closest ? event.target.closest("mark.stash-mark") : null;
     if (!mark || !mark.dataset.hid) return;
-    if (!window.confirm("Remove this highlight?")) return;
+    if (!window.confirm("Remove this highlight permanently?")) return;
     del("/api/stash/highlights/" + encodeURIComponent(mark.dataset.hid)).then(function (res) {
       if (!res.ok) return;
       mark.remove();
@@ -400,6 +400,7 @@
   });
 
   function deleteNote(id) {
+    if (!window.confirm("Delete this note permanently?")) return;
     del("/api/stash/cards/" + encodeURIComponent(id) + "/note").then(function (res) {
       if (!res.ok) return;
       delete notes[id];

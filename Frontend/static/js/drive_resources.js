@@ -306,7 +306,7 @@
     catch(e){ setStatus(e.message || 'Move failed.', true); }
   }
   async function removeRef(it){
-    if(!confirm(`Remove "${it.title}" from Study Planner? The file will remain in your Google Drive.`)) return;
+    if(!confirm(`Remove "${it.title}" from Study Planner permanently? Its saved app record will be deleted from the database; the file will remain in your Google Drive.`)) return;
     try { await api(`/api/drive/resources/${encodeURIComponent(it.id)}/remove`, {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'}); setStatus('Removed from Study Planner. File still in Google Drive.'); await load(); }
     catch(e){ setStatus(e.message || 'Remove failed.', true); }
   }

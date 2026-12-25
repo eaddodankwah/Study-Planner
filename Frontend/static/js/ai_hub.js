@@ -302,7 +302,7 @@
       del.addEventListener("click", function (e) {
         e.stopPropagation();
         var title = c.title || "Untitled";
-        if (!window.confirm('Delete the conversation "' + title + '"? This cannot be undone.')) return;
+        if (!window.confirm('Permanently delete the conversation "' + title + '"? This cannot be undone.')) return;
         deleteConversation(c.id);
       });
       actions.appendChild(del);
@@ -711,7 +711,7 @@
     els.newConv.addEventListener("click", createConversation);
     els.clearConv.addEventListener("click", function () {
       if (!state.current) return;
-      if (!window.confirm("Clear the current conversation? This cannot be undone.")) return;
+      if (!window.confirm("Permanently clear the current conversation? This cannot be undone.")) return;
       clearCurrent();
     });
     els.attachBtn.addEventListener("click", function () { els.fileInput.click(); });

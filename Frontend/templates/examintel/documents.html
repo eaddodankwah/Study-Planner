@@ -125,7 +125,7 @@
                                     </form>
                                 </details>
                                 <form method="post" action="{{ url_for('examintel.document_delete', document_id=doc.id) }}"
-                                    onsubmit="return confirm('Remove this document?');">
+                                    onsubmit="return confirm('Permanently delete this document and its stored text? This cannot be undone.');">
                                     <button class="ei-btn ei-btn--danger ei-btn--sm" type="submit">Delete</button>
                                 </form>
                             </div>

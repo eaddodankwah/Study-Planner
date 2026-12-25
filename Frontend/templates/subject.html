@@ -164,7 +164,8 @@
                 <div class="collab-status collab-status--member">
                     <strong>You're a member of this collaboration.</strong>
                     <form class="inline-form" action="{{ url_for('collab_leave', slug=subject.slug) }}" method="post">
-                        <button class="button button--small button--ghost" type="submit">Leave</button>
+                        <button class="button button--small button--ghost" type="submit"
+                            data-confirm="Leave this collaboration? You will lose access to its shared materials and quizzes.">Leave</button>
                     </form>
                 </div>
                 {% else %}

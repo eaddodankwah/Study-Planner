@@ -65,7 +65,7 @@
         </details>
         <form class="inline-form mb-0" action="{{ url_for('courses_delete', course_id=course.id) }}" method="post">
             <button class="button button--ghost button--small" type="submit"
-                data-confirm="Delete this course? Its deadlines, notes and sessions will be kept but unlinked.">Delete</button>
+                data-confirm="Delete this course permanently? Its deadlines, tasks, events, notes, sessions, Stash documents, personal quizzes and Drive resource links will also be permanently deleted from the database. Files already stored in Google Drive will not be deleted.">Delete</button>
         </form>
     </div>
 </article>
