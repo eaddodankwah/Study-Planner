@@ -19,8 +19,8 @@
         <div class="nav-group__menu" aria-label="Planning pages">
             <a class="nav-group__link{{ ' is-active' if active_nav == 'courses' else '' }}"
                 href="{{ url_for('courses') }}" data-nav-item{% if active_nav == 'courses' %} aria-current="page"{% endif %}>Courses</a>
-            <a class="nav-group__link{{ ' is-active' if active_nav == 'schedule' else '' }}"
-                href="{{ url_for('schedule') }}" data-nav-item{% if active_nav == 'schedule' %} aria-current="page"{% endif %}>Schedule</a>
+            <a class="nav-group__link{{ ' is-active' if active_nav == 'schedule' and request.endpoint != 'deadlines' else '' }}"
+                href="{{ url_for('schedule') }}" data-nav-item{% if active_nav == 'schedule' and request.endpoint != 'deadlines' %} aria-current="page"{% endif %}>Schedule</a>
             <a class="nav-group__link{{ ' is-active' if request.endpoint == 'deadlines' else '' }}"
                 href="{{ url_for('deadlines') }}" data-nav-item{% if request.endpoint == 'deadlines' %} aria-current="page"{% endif %}>Deadlines</a>
             <a class="nav-group__link{{ ' is-active' if active_nav == 'progress' else '' }}"

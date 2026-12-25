@@ -162,6 +162,10 @@ class AILauncherTest(unittest.TestCase):
         route_labels = {route["label"] for route in routes}
         self.assertTrue({"Deadlines", "Schedule", "Notes", "Quizzes"} <= route_labels)
 
+        deadlines_page = self.client.get("/deadlines").data.decode()
+        self.assertIn('href="/deadlines" data-nav-item aria-current="page"', deadlines_page)
+        self.assertIn('href="/schedule" data-nav-item>Schedule</a>', deadlines_page)
+
     def test_drawer_panel_initial_markup_matches_spec(self):
         r = self.client.get("/dashboard")
         html = r.data.decode()
