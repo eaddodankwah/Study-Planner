@@ -1,31 +1,63 @@
-<!-- Shared app header controls: primary nav, profile menu, mobile drawer,
-     and the command palette. Set `active_nav` in the template context to one
-     of: home, courses, schedule, progress, ai, agents, stash. -->
+<!-- Shared navigation, account menu, and command palette. -->
 <button class="nav-toggle" data-nav-toggle aria-label="Open menu" aria-expanded="false">
     <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2">
         <path d="M3 6h18M3 12h18M3 18h18" />
     </svg>
 </button>
 
-<nav class="nav-bar" data-nav-bar>
-    <a class="nav-bar__link{{ ' nav-bar__link--active' if active_nav == 'home' else '' }}" href="{{ url_for('home') }}"
-        data-nav-item>Home</a>
-    <a class="nav-bar__link{{ ' nav-bar__link--active' if active_nav == 'courses' else '' }}"
-        href="{{ url_for('courses') }}" data-nav-item>Courses</a>
-    <a class="nav-bar__link{{ ' nav-bar__link--active' if active_nav == 'schedule' else '' }}"
-        href="{{ url_for('schedule') }}" data-nav-item>Schedule</a>
-    <a class="nav-bar__link{{ ' nav-bar__link--active' if active_nav == 'progress' else '' }}"
-        href="{{ url_for('progress') }}" data-nav-item>Progress</a>
-    <a class="nav-bar__link{{ ' nav-bar__link--active' if active_nav == 'ai' else '' }}"
-        href="{{ url_for('ai_hub') }}" data-nav-item>AI Hub</a>
-    <a class="nav-bar__link{{ ' nav-bar__link--active' if active_nav == 'agents' else '' }}"
-        href="{{ url_for('examintel.home') }}" data-nav-item>Agents</a>
-    <a class="nav-bar__link{{ ' nav-bar__link--active' if active_nav == 'stash' else '' }}"
-        href="{{ url_for('stash.library') }}" data-nav-item>Stash</a>
+<nav class="nav-bar" data-nav-bar aria-label="Main navigation">
+    <a class="nav-bar__link{{ ' nav-bar__link--active' if active_nav == 'home' else '' }}"
+        href="{{ url_for('home') }}" data-nav-item{% if active_nav == 'home' %} aria-current="page"{% endif %}>Home</a>
+
+    <details class="nav-group" data-nav-group>
+        <summary class="nav-group__trigger{{ ' nav-bar__link--active' if active_nav in ['courses', 'schedule', 'progress'] or request.endpoint == 'deadlines' else '' }}">
+            Plan
+            <svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="m4 6 4 4 4-4" />
+            </svg>
+        </summary>
+        <div class="nav-group__menu" aria-label="Planning pages">
+            <a class="nav-group__link{{ ' is-active' if active_nav == 'courses' else '' }}"
+                href="{{ url_for('courses') }}" data-nav-item{% if active_nav == 'courses' %} aria-current="page"{% endif %}>Courses</a>
+            <a class="nav-group__link{{ ' is-active' if active_nav == 'schedule' else '' }}"
+                href="{{ url_for('schedule') }}" data-nav-item{% if active_nav == 'schedule' %} aria-current="page"{% endif %}>Schedule</a>
+            <a class="nav-group__link{{ ' is-active' if request.endpoint == 'deadlines' else '' }}"
+                href="{{ url_for('deadlines') }}" data-nav-item{% if request.endpoint == 'deadlines' %} aria-current="page"{% endif %}>Deadlines</a>
+            <a class="nav-group__link{{ ' is-active' if active_nav == 'progress' else '' }}"
+                href="{{ url_for('progress') }}" data-nav-item{% if active_nav == 'progress' %} aria-current="page"{% endif %}>Progress</a>
+        </div>
+    </details>
+
+    <details class="nav-group" data-nav-group>
+        <summary class="nav-group__trigger{{ ' nav-bar__link--active' if active_nav in ['ai', 'agents', 'stash', 'practice'] else '' }}">
+            Study tools
+            <svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="m4 6 4 4 4-4" />
+            </svg>
+        </summary>
+        <div class="nav-group__menu" aria-label="Study tools">
+            <a class="nav-group__link{{ ' is-active' if active_nav == 'ai' else '' }}"
+                href="{{ url_for('ai_hub') }}" data-nav-item{% if active_nav == 'ai' %} aria-current="page"{% endif %}>AI Hub</a>
+            <a class="nav-group__link{{ ' is-active' if active_nav == 'agents' else '' }}"
+                href="{{ url_for('examintel.home') }}" data-nav-item{% if active_nav == 'agents' %} aria-current="page"{% endif %}>Exam prep</a>
+            <a class="nav-group__link{{ ' is-active' if active_nav == 'stash' else '' }}"
+                href="{{ url_for('stash.library') }}" data-nav-item{% if active_nav == 'stash' %} aria-current="page"{% endif %}>Stash</a>
+            <a class="nav-group__link{{ ' is-active' if active_nav == 'practice' and request.endpoint == 'notes' else '' }}"
+                href="{{ url_for('notes') }}" data-nav-item{% if active_nav == 'practice' and request.endpoint == 'notes' %} aria-current="page"{% endif %}>Notes</a>
+            <a class="nav-group__link{{ ' is-active' if active_nav == 'practice' and request.endpoint != 'notes' else '' }}"
+                href="{{ url_for('quiz_take_page') }}" data-nav-item{% if active_nav == 'practice' and request.endpoint != 'notes' %} aria-current="page"{% endif %}>Quizzes</a>
+        </div>
+    </details>
+
+    <a class="nav-bar__link{{ ' nav-bar__link--active' if request.blueprint == 'collab' else '' }}"
+        href="{{ url_for('collab.workspace_list') }}" data-nav-item{% if request.blueprint == 'collab' %} aria-current="page"{% endif %}>Workspaces</a>
 
     <button class="nav-search" type="button" data-palette-trigger aria-label="Search pages and commands">
-        <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6"></circle><path d="m16 16 4 4"></path></svg>
-        <span>Search</span><kbd>⌘ K</kbd>
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="6"></circle>
+            <path d="m16 16 4 4"></path>
+        </svg>
+        <span>Search</span><kbd>Ctrl/⌘ K</kbd>
     </button>
 
     <div class="profile-menu" data-profile>
@@ -56,8 +88,6 @@
                 </div>
             </div>
             <div class="profile-menu__links">
-                <a class="profile-menu__link" role="menuitem" href="{{ url_for('collab.workspace_list') }}">Group
-                    Workspaces</a>
                 {% if is_admin %}
                 <a class="profile-menu__link{{ ' is-active' if active_nav == 'admin' else '' }}" role="menuitem"
                     href="{{ url_for('ai_gateway_admin_page') }}">AI Gateway admin</a>
@@ -77,11 +107,11 @@
 
 <!-- Command palette (Ctrl/Cmd+K) -->
 <div class="palette" data-palette aria-hidden="true"
-    data-routes='[{"label":"Home","crumb":"Dashboard","key":"d","url":{{ url_for("home")|tojson }}},{"label":"Courses","crumb":"Browse subjects","key":"c","url":{{ url_for("courses")|tojson }}},{"label":"Schedule","crumb":"Calendar, deadlines & focus","key":"s","url":{{ url_for("schedule")|tojson }}},{"label":"Progress","crumb":"Stats & trends","key":"p","url":{{ url_for("progress")|tojson }}},{"label":"AI Hub","crumb":"AI study assistant","key":"a","url":{{ url_for("ai_hub")|tojson }}},{"label":"Agents","crumb":"EXAMINTEL exam intelligence","key":"g","url":{{ url_for("examintel.home")|tojson }}},{"label":"Stash","crumb":"Turn PDFs & slides into cards","key":"h","url":{{ url_for("stash.library")|tojson }}},{"label":"Notes","crumb":"Your study notes","key":"n","url":{{ url_for("notes")|tojson }}},{"label":"Group Workspaces","crumb":"Collaborate","key":"w","url":{{ url_for("collab.workspace_list")|tojson }}},{"label":"Settings","crumb":"Profile & privacy","key":"m","url":{{ url_for("settings")|tojson }}},{"label":"Export data","crumb":"Inside Settings","url":{{ url_for("export_data")|tojson }}},{"label":"About","crumb":"Inside Settings","url":{{ url_for("about")|tojson }}}]'>
+    data-routes='[{"label":"Home","crumb":"Dashboard","key":"d","url":{{ url_for("home")|tojson }}},{"label":"Courses","crumb":"Plan","key":"c","url":{{ url_for("courses")|tojson }}},{"label":"Schedule","crumb":"Calendar, tasks & deadlines","key":"s","url":{{ url_for("schedule")|tojson }}},{"label":"Deadlines","crumb":"Plan","url":{{ url_for("deadlines")|tojson }}},{"label":"Progress","crumb":"Plan & trends","key":"p","url":{{ url_for("progress")|tojson }}},{"label":"AI Hub","crumb":"Study tools","key":"a","url":{{ url_for("ai_hub")|tojson }}},{"label":"Exam prep","crumb":"Study tools, ExamIntel","key":"g","url":{{ url_for("examintel.home")|tojson }}},{"label":"Stash","crumb":"Study tools, notes from files","key":"h","url":{{ url_for("stash.library")|tojson }}},{"label":"Notes","crumb":"Study tools","key":"n","url":{{ url_for("notes")|tojson }}},{"label":"Quizzes","crumb":"Study tools","url":{{ url_for("quiz_take_page")|tojson }}},{"label":"Group Workspaces","crumb":"Collaborate","key":"w","url":{{ url_for("collab.workspace_list")|tojson }}},{"label":"Settings","crumb":"Profile & privacy","key":"m","url":{{ url_for("settings")|tojson }}},{"label":"Export data","crumb":"Profile","url":{{ url_for("export_data")|tojson }}},{"label":"About","crumb":"Study Planner","url":{{ url_for("about")|tojson }}}]'>
     <div class="palette__backdrop" data-palette-close></div>
     <div class="palette__dialog" role="dialog" aria-modal="true" aria-label="Command palette">
-        <input class="palette__input" type="text" placeholder="Jump to a page…" data-palette-input autocomplete="off"
-            aria-label="Search pages">
+        <input class="palette__input" type="text" placeholder="Search pages and tools…" data-palette-input autocomplete="off"
+            aria-label="Search pages and tools">
         <div class="palette__hint" data-palette-hint>Type to filter · ↑↓ to navigate · ↵ to open · Esc to close</div>
         <ul class="palette__list" data-palette-list></ul>
     </div>

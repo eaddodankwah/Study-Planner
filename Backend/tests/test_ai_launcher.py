@@ -13,6 +13,8 @@ Covers the prompt's invariants:
   inline model toggle group, page locked while open, launcher hidden when open.
 """
 
+import html
+import json
 import os
 import re
 import sys
@@ -149,6 +151,16 @@ class AILauncherTest(unittest.TestCase):
         html = r.data.decode()
         self.assertIn(">AI Hub<", html)
         self.assertIn('href="/ai"', html)
+
+    def test_nav_groups_plan_tools_and_keeps_quick_routes_searchable(self):
+        r = self.client.get("/dashboard")
+        page = r.data.decode()
+        self.assertEqual(page.count("data-nav-group"), 2)
+        routes_attr = re.search(r"data-routes='([^']+)'", page)
+        self.assertIsNotNone(routes_attr)
+        routes = json.loads(html.unescape(routes_attr.group(1)))
+        route_labels = {route["label"] for route in routes}
+        self.assertTrue({"Deadlines", "Schedule", "Notes", "Quizzes"} <= route_labels)
 
     def test_drawer_panel_initial_markup_matches_spec(self):
         r = self.client.get("/dashboard")
