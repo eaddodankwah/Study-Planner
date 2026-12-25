@@ -2474,13 +2474,11 @@ def courses_update(course_id):
 @app.post("/courses/<course_id>/delete")
 @login_required
 def courses_delete(course_id):
-    """Delete a course after detaching its planner and activity references."""
+    """Permanently delete a course and all of its course-scoped data."""
     user = current_user()
-    planner.unlink_course(user["id"], course_id)
-    db.unlink_course_activity(user["id"], course_id)
     if courses_mod.delete_course(user["id"], course_id):
         flash(
-            "Course deleted. Its deadlines, notes and sessions were kept but unlinked.",
+            "Course and all of its course data were permanently deleted.",
             "success",
         )
     else:

@@ -17,6 +17,9 @@ if BASE not in sys.path:
 
 import db
 import courses
+import planner
+import storage
+from stash import repository as stash_repository
 
 db.init_db()
 
@@ -379,6 +382,378 @@ class CoursesPageModernizationTest(unittest.TestCase):
         self.assertEqual(row["code"], "DCIT 204")
         self.assertEqual(row["title"], "Picked from the new form")
         self.assertEqual(row["color"], "purple")
+
+
+class CourseCascadeDeleteTest(unittest.TestCase):
+    """Deleting a course must purge its rows/blobs, not merely unlink them."""
+
+    UID = "courses-cascade-user"
+    OTHER = "courses-cascade-other"
+    SLUGS = ("zzt-901", "zzt-902", "zzt-903", "zzb-111")
+
+    def setUp(self):
+        self._cleanup()
+        db.create_user(self.UID, "Cascade User", "cascade@example.com", "hash")
+        db.create_user(self.OTHER, "Cascade Other", "cascade-other@example.com", "hash")
+
+    def tearDown(self):
+        self._cleanup()
+
+    def _cleanup(self):
+        for uid in (self.UID, self.OTHER):
+            doc_sub = "SELECT id FROM stash_documents WHERE user_id = ?"
+            card_sub = "SELECT id FROM stash_cards WHERE document_id IN (" + doc_sub + ")"
+            for sql in (
+                "DELETE FROM stash_card_states WHERE user_id = ?",
+                "DELETE FROM stash_highlights WHERE user_id = ?",
+                "DELETE FROM stash_notes WHERE user_id = ?",
+                "DELETE FROM stash_card_states WHERE card_id IN (" + card_sub + ")",
+                "DELETE FROM stash_highlights WHERE card_id IN (" + card_sub + ")",
+                "DELETE FROM stash_notes WHERE card_id IN (" + card_sub + ")",
+            ):
+                db._execute(sql, (uid,))
+            for sql in (
+                "DELETE FROM stash_progress WHERE user_id = ?",
+                "DELETE FROM stash_jobs WHERE document_id IN (" + doc_sub + ")",
+                "DELETE FROM stash_cards WHERE document_id IN (" + doc_sub + ")",
+                "DELETE FROM stash_chunks WHERE document_id IN (" + doc_sub + ")",
+                "DELETE FROM stash_sections WHERE document_id IN (" + doc_sub + ")",
+                "DELETE FROM stash_documents WHERE user_id = ?",
+                "DELETE FROM notes WHERE user_id = ?",
+                "DELETE FROM sessions WHERE user_id = ?",
+                "DELETE FROM personal_quizzes WHERE user_id = ?",
+                "DELETE FROM planner_events WHERE user_id = ?",
+                "DELETE FROM planner_deadlines WHERE user_id = ?",
+                "DELETE FROM planner_tasks WHERE user_id = ?",
+                "DELETE FROM academic_resources WHERE user_id = ?",
+                "DELETE FROM drive_folders WHERE user_id = ?",
+                "DELETE FROM memberships WHERE user_id = ?",
+                "DELETE FROM attempts WHERE user_id = ?",
+            ):
+                db._execute(sql, (uid,))
+            storage.delete_prefix(storage.STASH_PREFIX + uid + "/")
+        for slug in self.SLUGS:
+            db._execute(
+                "DELETE FROM attempts WHERE quiz_id IN"
+                " (SELECT id FROM quizzes WHERE subject = ?)",
+                (slug,),
+            )
+            for tbl, col in (
+                ("quizzes", "subject"),
+                ("materials", "slug"),
+                ("subject_codes", "slug"),
+                ("memberships", "slug"),
+            ):
+                db._execute(f"DELETE FROM {tbl} WHERE {col} = ?", (slug,))
+            storage.delete_prefix(storage.material_prefix(slug))
+        for uid in (self.UID, self.OTHER):
+            db._execute("DELETE FROM courses WHERE user_id = ?", (uid,))
+            db._execute("DELETE FROM users WHERE id = ?", (uid,))
+
+    def _count(self, table, column, value):
+        row = db._query_one(
+            f"SELECT COUNT(*) AS n FROM {table} WHERE {column} = ?", (value,)
+        )
+        return row["n"]
+
+    def _seed_course_data(self, uid, course):
+        code = course["code"]
+        slug = courses.course_slug(code)
+        note = db.create_note(
+            uid, title="Note " + code, body="Body", course_id=course["id"], slug=slug
+        )
+        session = db.create_session(
+            uid, duration_minutes=25, course_id=course["id"], slug=slug
+        )
+        event = planner.create_event(
+            uid, title="Event " + code, type="class", course_id=course["id"],
+            start="2026-10-01T09:00", duration_minutes=60,
+        )
+        deadline = planner.create_deadline(
+            uid, title="Deadline " + code, type="exam", due_date="2026-11-01",
+            weight="50", estimated_hours="8", course_id=course["id"],
+        )
+        task = planner.add_task(
+            uid, deadline_id=deadline["id"], course_id=course["id"],
+            title="Task " + code, due_date="2026-10-20", estimated_minutes=60,
+        )
+        quiz = db.create_personal_quiz(uid, slug, "Quiz " + code, 10, [{"q": "Q?"}])
+
+        stash_key = storage.stash_key(uid, "doc-" + course["id"], "pdf")
+        storage.save(stash_key, b"%PDF-1.4 test", user_id=uid, filename="source.pdf")
+        doc = stash_repository.create_document(
+            uid,
+            title="Stash " + code,
+            original_filename="source.pdf",
+            file_type="pdf",
+            file_size_bytes=13,
+            storage_key=stash_key,
+            file_sha256="sha-" + course["id"],
+            course_id=course["id"],
+        )
+        section_id = "sec-" + doc["id"]
+        card_id = "card-" + doc["id"]
+        db._execute(
+            "INSERT INTO stash_sections (id, document_id, title) VALUES (?,?,?)",
+            (section_id, doc["id"], "Section"),
+        )
+        db._execute(
+            "INSERT INTO stash_chunks (id, document_id, section_id, text) VALUES (?,?,?,?)",
+            ("chk-" + doc["id"], doc["id"], section_id, "text"),
+        )
+        db._execute(
+            "INSERT INTO stash_cards (id, document_id, section_id, position,"
+            " card_type, title, body, content_hash) VALUES (?,?,?,?,?,?,?,?)",
+            (card_id, doc["id"], section_id, 0, "concept", "Card", "Body", "hash"),
+        )
+        db._execute(
+            "INSERT INTO stash_progress (id, user_id, document_id) VALUES (?,?,?)",
+            ("prog-" + doc["id"], uid, doc["id"]),
+        )
+        db._execute(
+            "INSERT INTO stash_jobs (id, document_id) VALUES (?,?)",
+            ("job-" + doc["id"], doc["id"]),
+        )
+        db._execute(
+            "INSERT INTO stash_card_states (id, user_id, card_id) VALUES (?,?,?)",
+            ("state-" + doc["id"], uid, card_id),
+        )
+        db._execute(
+            "INSERT INTO stash_highlights (id, user_id, card_id, field) VALUES (?,?,?,?)",
+            ("hl-" + doc["id"], uid, card_id, "body"),
+        )
+        db._execute(
+            "INSERT INTO stash_notes (id, user_id, card_id, content) VALUES (?,?,?,?)",
+            ("sn-" + doc["id"], uid, card_id, "My note"),
+        )
+        db._execute(
+            "INSERT INTO academic_resources (id, user_id, connection_id,"
+            " google_file_id, title, course_id, course_code) VALUES (?,?,?,?,?,?,?)",
+            ("res-" + course["id"], uid, "conn-1", "gfile-" + course["id"],
+             "Slides", course["id"], code),
+        )
+        db._execute(
+            "INSERT INTO drive_folders (id, user_id, connection_id, google_folder_id,"
+            " folder_name, folder_type, course_id, course_code)"
+            " VALUES (?,?,?,?,?,?,?,?)",
+            ("fold-" + course["id"], uid, "conn-1", "gfolder-" + course["id"],
+             "Folder", "course", course["id"], code),
+        )
+        db.add_member(slug, uid)
+        material_key = storage.material_key(slug, "handout.pdf")
+        db.add_material(slug, "handout.pdf", uid)
+        storage.save(material_key, b"handout", user_id=uid, filename="handout.pdf")
+        legacy_quiz_id = "lq-" + course["id"]
+        db._execute(
+            "INSERT INTO quizzes (id, subject, title) VALUES (?,?,?)",
+            (legacy_quiz_id, slug, "Legacy quiz"),
+        )
+        db._execute(
+            "INSERT INTO attempts (id, quiz_id, user_id, score, total) VALUES (?,?,?,?,?)",
+            ("att-" + course["id"], legacy_quiz_id, uid, 3, 5),
+        )
+        db.get_subject_code(slug)
+        db.update_user(uid, {"courses_json": json.dumps([code])})
+        return {
+            "slug": slug,
+            "note": note["id"],
+            "session": session["id"],
+            "event": event["id"],
+            "deadline": deadline["id"],
+            "task": task["id"],
+            "quiz": quiz["id"],
+            "doc": doc["id"],
+            "section": section_id,
+            "card": card_id,
+            "stash_key": stash_key,
+            "material_key": material_key,
+            "legacy_quiz": legacy_quiz_id,
+        }
+
+    def _scalar(self, sql, params=()):
+        return db._query_one("SELECT COUNT(*) AS n FROM (" + sql + ")", params)["n"]
+
+    def _assert_course_data_gone(self, uid, data, course):
+        slug = data["slug"]
+        course_id = course["id"]
+        code = course["code"]
+        self.assertEqual(
+            self._scalar(
+                "SELECT 1 FROM notes WHERE user_id = ? AND (course_id = ? OR slug = ?)",
+                (uid, course_id, slug),
+            ),
+            0,
+        )
+        self.assertEqual(
+            self._scalar(
+                "SELECT 1 FROM sessions WHERE user_id = ? AND (course_id = ? OR slug = ?)",
+                (uid, course_id, slug),
+            ),
+            0,
+        )
+        self.assertEqual(self._count("planner_events", "course_id", course_id), 0)
+        self.assertEqual(self._count("planner_deadlines", "course_id", course_id), 0)
+        self.assertEqual(self._count("planner_tasks", "course_id", course_id), 0)
+        self.assertEqual(
+            self._scalar(
+                "SELECT 1 FROM personal_quizzes WHERE user_id = ? AND subject_slug = ?",
+                (uid, slug),
+            ),
+            0,
+        )
+        self.assertEqual(
+            self._scalar(
+                "SELECT 1 FROM stash_documents WHERE user_id = ? AND course_id = ?",
+                (uid, course_id),
+            ),
+            0,
+        )
+        self.assertEqual(self._count("stash_sections", "document_id", data["doc"]), 0)
+        self.assertEqual(self._count("stash_chunks", "document_id", data["doc"]), 0)
+        self.assertEqual(self._count("stash_cards", "document_id", data["doc"]), 0)
+        self.assertEqual(self._count("stash_progress", "document_id", data["doc"]), 0)
+        self.assertEqual(self._count("stash_jobs", "document_id", data["doc"]), 0)
+        self.assertEqual(self._count("stash_card_states", "card_id", data["card"]), 0)
+        self.assertEqual(self._count("stash_highlights", "card_id", data["card"]), 0)
+        self.assertEqual(self._count("stash_notes", "card_id", data["card"]), 0)
+        self.assertEqual(
+            self._scalar(
+                "SELECT 1 FROM academic_resources WHERE user_id = ?"
+                " AND (course_id = ? OR course_code = ?)",
+                (uid, course_id, code),
+            ),
+            0,
+        )
+        self.assertEqual(
+            self._scalar(
+                "SELECT 1 FROM drive_folders WHERE user_id = ?"
+                " AND (course_id = ? OR course_code = ?)",
+                (uid, course_id, code),
+            ),
+            0,
+        )
+        self.assertEqual(
+            self._scalar(
+                "SELECT 1 FROM memberships WHERE user_id = ? AND slug = ?",
+                (uid, slug),
+            ),
+            0,
+        )
+        self.assertEqual(self._count("materials", "slug", slug), 0)
+        self.assertEqual(self._count("quizzes", "subject", slug), 0)
+        self.assertEqual(self._count("attempts", "quiz_id", data["legacy_quiz"]), 0)
+        self.assertEqual(self._count("subject_codes", "slug", slug), 0)
+        self.assertIsNone(storage.load(data["stash_key"]))
+        self.assertIsNone(storage.load(data["material_key"]))
+
+    def test_delete_course_purges_course_owned_rows_and_blobs(self):
+        target = courses.upsert_course(self.UID, "ZZT 901")
+        sibling = courses.upsert_course(self.UID, "ZZT 902")
+        foreign = courses.upsert_course(self.OTHER, "ZZB 111")
+        data = self._seed_course_data(self.UID, target)
+        sibling_data = self._seed_course_data(self.UID, sibling)
+        foreign_data = self._seed_course_data(self.OTHER, foreign)
+        # Keep only the target course's onboarding entry to verify it is removed.
+        db.update_user(self.UID, {"courses_json": json.dumps([target["code"]])})
+
+        self.assertTrue(courses.delete_course(self.UID, target["id"]))
+
+        self.assertIsNone(courses.get_course(self.UID, target["id"]))
+        self._assert_course_data_gone(self.UID, data, target)
+
+        # Sibling and other users' data are untouched.
+        self.assertIsNotNone(courses.get_course(self.UID, sibling["id"]))
+        self.assertIsNotNone(courses.get_course(self.OTHER, foreign["id"]))
+        for uid, kept in ((self.UID, sibling_data), (self.OTHER, foreign_data)):
+            self.assertEqual(self._count("notes", "user_id", uid), 1)
+            self.assertEqual(self._count("sessions", "user_id", uid), 1)
+            self.assertEqual(self._count("planner_events", "user_id", uid), 1)
+            self.assertEqual(self._count("planner_deadlines", "user_id", uid), 1)
+            self.assertEqual(self._count("planner_tasks", "user_id", uid), 1)
+            self.assertEqual(self._count("personal_quizzes", "user_id", uid), 1)
+            self.assertEqual(self._count("stash_documents", "user_id", uid), 1)
+            self.assertEqual(self._count("academic_resources", "user_id", uid), 1)
+            self.assertEqual(self._count("drive_folders", "user_id", uid), 1)
+            self.assertEqual(self._count("materials", "slug", kept["slug"]), 1)
+            self.assertEqual(self._count("quizzes", "subject", kept["slug"]), 1)
+            self.assertEqual(self._count("subject_codes", "slug", kept["slug"]), 1)
+            self.assertIsNotNone(storage.load(kept["stash_key"]))
+            self.assertIsNotNone(storage.load(kept["material_key"]))
+        remaining_codes = json.loads(db.get_user(self.UID)["courses_json"] or "[]")
+        self.assertNotIn(target["code"], remaining_codes)
+        # Deleting again is a no-op.
+        self.assertFalse(courses.delete_course(self.UID, target["id"]))
+
+    def test_deleting_duplicate_course_keeps_shared_subject_materials(self):
+        mine = courses.upsert_course(self.UID, "ZZT 901", title="Mine")
+        theirs = courses.upsert_course(self.OTHER, "ZZT 901", title="Theirs")
+        data = self._seed_course_data(self.UID, mine)
+        their_note = db.create_note(
+            self.OTHER, title="Their note", course_id=theirs["id"], slug=data["slug"]
+        )
+        their_event = planner.create_event(
+            self.OTHER, title="Their event", type="class",
+            course_id=theirs["id"], start="2026-10-02T09:00", duration_minutes=60,
+        )
+
+        self.assertTrue(courses.delete_course(self.UID, mine["id"]))
+
+        self.assertIsNone(courses.get_course(self.UID, mine["id"]))
+        self.assertIsNotNone(courses.get_course(self.OTHER, theirs["id"]))
+        # Private data belonging to the deleter's course is still removed.
+        self.assertEqual(self._count("notes", "user_id", self.UID), 0)
+        self.assertEqual(self._count("sessions", "user_id", self.UID), 0)
+        self.assertEqual(self._count("stash_documents", "user_id", self.UID), 0)
+        self.assertEqual(self._count("academic_resources", "user_id", self.UID), 0)
+        self.assertEqual(self._count("personal_quizzes", "user_id", self.UID), 0)
+        self.assertIsNone(storage.load(data["stash_key"]))
+        # The classmate's shared subject data and own rows survive.
+        self.assertEqual(self._count("materials", "slug", data["slug"]), 1)
+        self.assertIsNotNone(storage.load(data["material_key"]))
+        self.assertEqual(self._count("quizzes", "subject", data["slug"]), 1)
+        self.assertEqual(self._count("attempts", "user_id", self.UID), 1)
+        self.assertEqual(self._count("subject_codes", "slug", data["slug"]), 1)
+        db._execute("DELETE FROM notes WHERE id = ?", (their_note["id"],))
+        db._execute("DELETE FROM planner_events WHERE id = ?", (their_event["id"],))
+
+    def test_courses_delete_route_purges_data_and_reports_permanent_delete(self):
+        from app import app
+
+        app.config["TESTING"] = True
+        client = app.test_client()
+        with client.session_transaction() as s:
+            s["user_id"] = self.UID
+            s["user_name"] = "Cascade User"
+
+        course = courses.upsert_course(self.UID, "ZZT 903")
+        data = self._seed_course_data(self.UID, course)
+
+        page = client.get("/courses").data.decode()
+        self.assertIn("Delete this course permanently?", page)
+
+        r = client.post("/courses/" + course["id"] + "/delete", follow_redirects=True)
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("Course and all of its course data were permanently deleted.", r.data.decode())
+        self.assertIsNone(courses.get_course(self.UID, course["id"]))
+        self._assert_course_data_gone(self.UID, data, course)
+
+    def test_delete_user_removes_courses_and_planner_rows(self):
+        course = courses.upsert_course(self.UID, "ZZT 903")
+        data = self._seed_course_data(self.UID, course)
+        db.delete_user(self.UID)
+
+        self.assertIsNone(db.get_user(self.UID))
+        self.assertEqual(self._count("courses", "user_id", self.UID), 0)
+        self.assertEqual(self._count("planner_events", "user_id", self.UID), 0)
+        self.assertEqual(self._count("planner_deadlines", "user_id", self.UID), 0)
+        self.assertEqual(self._count("planner_tasks", "user_id", self.UID), 0)
+        self.assertEqual(self._count("personal_quizzes", "user_id", self.UID), 0)
+        self.assertEqual(self._count("notes", "user_id", self.UID), 0)
+        self.assertEqual(self._count("sessions", "user_id", self.UID), 0)
+        self.assertEqual(self._count("stash_documents", "user_id", self.UID), 0)
+        self.assertIsNone(storage.load(data["stash_key"]))
+        # Shared subject material is not private to the account and survives.
+        self.assertEqual(self._count("materials", "slug", data["slug"]), 1)
 
 
 if __name__ == "__main__":

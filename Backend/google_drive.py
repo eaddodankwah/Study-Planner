@@ -732,12 +732,31 @@ def list_resources(user_id, *, course_code=None, semester=None, category=None, q
     return [_resource_row_to_dict(r) for r in rows]
 
 
+def delete_resource_record(user_id, resource_id):
+    """Permanently remove a resource row from the database."""
+    conn = db._conn_context()
+    try:
+        cur = conn.execute(
+            "DELETE FROM academic_resources WHERE id=? AND user_id=?",
+            (resource_id, user_id),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
 def mark_resource_removed(user_id, resource_id):
-    db._execute("UPDATE academic_resources SET status='removed', updated_at=? WHERE id=? AND user_id=?", (_now_iso(), resource_id, user_id))
+    # "Removed" references used to linger with status='removed'. Delete them
+    # instead so they stop occupying database space.
+    return delete_resource_record(user_id, resource_id)
 
 
 def mark_resource_deleted(user_id, resource_id):
-    db._execute("UPDATE academic_resources SET status='deleted', updated_at=? WHERE id=? AND user_id=?", (_now_iso(), resource_id, user_id))
+    # Files removed/trashed in Google Drive used to leave a status='deleted'
+    # tombstone row behind. Remove the row instead so the database does not
+    # accumulate references to files that no longer exist.
+    return delete_resource_record(user_id, resource_id)
 
 
 def update_resource_fields(user_id, resource_id, **fields):
@@ -877,7 +896,7 @@ def remove_resource_reference(user_id, resource_id):
     row = get_resource(user_id, resource_id)
     if not row:
         raise DriveError("Resource not found.", status=404)
-    mark_resource_removed(user_id, resource_id)
+    delete_resource_record(user_id, resource_id)
     return True
 
 
@@ -890,7 +909,7 @@ def delete_resource_from_drive(user_id, resource_id):
         raise DriveError("Google Drive is not connected.", reauth=True)
     access = get_access_token(user_id)
     drive_delete(row["google_file_id"], access)
-    mark_resource_deleted(user_id, resource_id)
+    delete_resource_record(user_id, resource_id)
     return True
 
 
