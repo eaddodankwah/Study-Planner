@@ -20,6 +20,13 @@
   const yearEl = document.getElementById('drive-academic-year');
   const semEl = document.getElementById('drive-semester');
   const descEl = document.getElementById('drive-description');
+  const previewPanel = document.getElementById('drive-preview');
+  const previewTitle = document.getElementById('drive-preview-title');
+  const previewBody = document.getElementById('drive-preview-body');
+  const previewOpen = document.getElementById('drive-preview-open');
+  const previewDownload = document.getElementById('drive-preview-download');
+  const previewClose = document.getElementById('drive-preview-close');
+  let previewObjectUrl = null;
 
   function setStatus(msg, isError) {
     if (!statusEl) return;
@@ -174,22 +181,114 @@
     } catch(e){ setStatus(e.message || 'Could not open Google Picker.', true); }
   }
 
+  function clearPreviewObjectUrl(){
+    if (previewObjectUrl) { URL.revokeObjectURL(previewObjectUrl); previewObjectUrl = null; }
+  }
+
+  function closePreview(){
+    clearPreviewObjectUrl();
+    if (previewBody) previewBody.innerHTML = '';
+    if (previewPanel) previewPanel.style.display = 'none';
+    if (previewOpen) { previewOpen.style.display = 'none'; previewOpen.removeAttribute('href'); }
+    setStatus('');
+  }
+
+  function openPreviewPanel(it, openUrl){
+    if (!previewPanel || !previewBody) return;
+    clearPreviewObjectUrl();
+    previewBody.innerHTML = '';
+    if (previewTitle) previewTitle.textContent = it.title || 'Document preview';
+    if (previewDownload) previewDownload.href = `/api/drive/resources/${encodeURIComponent(it.id)}/download`;
+    if (previewOpen) {
+      if (openUrl) { previewOpen.href = openUrl; previewOpen.style.display = ''; }
+      else { previewOpen.style.display = 'none'; previewOpen.removeAttribute('href'); }
+    }
+    previewPanel.style.display = 'grid';
+    if (previewPanel.scrollIntoView) previewPanel.scrollIntoView({behavior:'smooth', block:'nearest'});
+  }
+
+  function previewMessage(text){
+    if (!previewBody) return;
+    const p = document.createElement('p');
+    p.className = 'text-muted';
+    p.style.margin = '0';
+    p.textContent = text;
+    previewBody.appendChild(p);
+  }
+
+  function previewFrame(src, title){
+    const frame = document.createElement('iframe');
+    frame.className = 'material-viewer__frame';
+    frame.src = src;
+    frame.title = `Preview of ${title || 'document'}`;
+    frame.setAttribute('allow', 'autoplay');
+    previewBody.appendChild(frame);
+  }
+
   async function preview(it){
     try {
       setStatus('Opening preview…');
       const res = await fetch(`/api/drive/resources/${encodeURIComponent(it.id)}/preview`, {credentials:'same-origin'});
       const ct = (res.headers.get('content-type') || '').toLowerCase();
+      const fileId = it.google_file_id || '';
+      const driveViewUrl = fileId ? `https://drive.google.com/file/d/${encodeURIComponent(fileId)}/view` : '';
+      const driveEmbedUrl = fileId ? `https://drive.google.com/file/d/${encodeURIComponent(fileId)}/preview` : '';
       if (ct.includes('application/json')) {
         const data = await res.json();
         if(!res.ok || data.ok===false) throw new Error(data.error || 'Preview failed.');
-        if (data.kind === 'link' && data.url) { window.open(data.url, '_blank', 'noopener'); setStatus(''); return; }
+        if (data.kind === 'link') {
+          openPreviewPanel(it, data.url || driveViewUrl);
+          if (driveEmbedUrl) previewFrame(driveEmbedUrl, it.title);
+          else previewMessage('This Google file can be opened in Google Drive using the button above.');
+          setStatus('');
+          return;
+        }
       }
-      // binary preview: open as blob URL
       if (!res.ok) { const d = await res.json().catch(()=>({})); throw new Error(d.error || 'Preview failed.'); }
       const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      window.open(url, '_blank', 'noopener');
-      setTimeout(()=>URL.revokeObjectURL(url), 60000);
+      const mime = (blob.type || it.mime_type || '').toLowerCase();
+      const name = it.title || 'document';
+      const ext = name.includes('.') ? name.split('.').pop().toLowerCase() : '';
+      openPreviewPanel(it, driveViewUrl);
+      if (mime.startsWith('image/')) {
+        previewObjectUrl = URL.createObjectURL(blob);
+        const img = document.createElement('img');
+        img.className = 'material-viewer__image';
+        img.src = previewObjectUrl;
+        img.alt = `Preview of ${name}`;
+        previewBody.appendChild(img);
+      } else if (mime.startsWith('video/')) {
+        previewObjectUrl = URL.createObjectURL(blob);
+        const video = document.createElement('video');
+        video.className = 'material-viewer__media';
+        video.controls = true;
+        video.src = previewObjectUrl;
+        previewBody.appendChild(video);
+      } else if (mime.startsWith('audio/')) {
+        previewObjectUrl = URL.createObjectURL(blob);
+        const audio = document.createElement('audio');
+        audio.controls = true;
+        audio.src = previewObjectUrl;
+        previewBody.appendChild(audio);
+      } else if (mime.startsWith('text/') || mime === 'application/json' || ['txt','md','markdown','csv','json'].includes(ext)) {
+        const text = await blob.text();
+        const pre = document.createElement('pre');
+        pre.className = 'material-viewer__text';
+        pre.textContent = text;
+        previewBody.appendChild(pre);
+      } else if (mime === 'application/pdf' || ext === 'pdf') {
+        previewObjectUrl = URL.createObjectURL(blob);
+        previewFrame(previewObjectUrl, name);
+      } else if (['doc','docx','ppt','pptx','xls','xlsx','odt','odp','ods'].includes(ext)) {
+        if (driveEmbedUrl) {
+          previewFrame(driveEmbedUrl, name);
+          previewMessage('If this preview does not load, use “Open in Google Drive” or Download above.');
+        } else {
+          previewMessage('This file type cannot be previewed in the browser. Use Download instead.');
+        }
+      } else {
+        previewMessage('This file type cannot be previewed in the browser. Use Download or Open in Google Drive instead.');
+      }
       setStatus('');
     } catch(e){ setStatus(e.message || 'Preview failed.', true); }
   }
@@ -227,6 +326,10 @@
   if (uploadBtn) uploadBtn.addEventListener('click', upload);
   if (importBtn) importBtn.addEventListener('click', importFromDrive);
   if (syncBtn) syncBtn.addEventListener('click', syncNow);
+  if (previewClose) previewClose.addEventListener('click', closePreview);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && previewPanel && previewPanel.style.display !== 'none') closePreview();
+  });
   if (searchEl) searchEl.addEventListener('input', ()=>render(items));
   if (catFilterEl) catFilterEl.addEventListener('change', ()=>render(items));
   if (semFilterEl) semFilterEl.addEventListener('change', ()=>render(items));

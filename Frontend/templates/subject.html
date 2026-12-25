@@ -91,6 +91,17 @@
                 </div>
                 <div id="drive-resource-list" class="material-list" aria-live="polite"></div>
                 <p id="drive-empty" class="text-muted" style="display:none;">No Drive resources for this course yet.</p>
+                <div id="drive-preview" class="material-viewer" style="display:none;margin-top:1rem;" aria-live="polite">
+                    <div class="material-viewer__header">
+                        <strong id="drive-preview-title">Document preview</strong>
+                        <div style="display:flex;gap:.5rem;flex-wrap:wrap;">
+                            <a id="drive-preview-open" class="button button--small button--ghost" target="_blank" rel="noopener" style="display:none;">Open in Google Drive</a>
+                            <a id="drive-preview-download" class="button button--small button--ghost" href="#">Download</a>
+                            <button id="drive-preview-close" class="button button--small button--ghost" type="button">Close preview</button>
+                        </div>
+                    </div>
+                    <div id="drive-preview-body"></div>
+                </div>
                 {% endif %}
             </section>
 
