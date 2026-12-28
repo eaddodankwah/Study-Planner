@@ -100,7 +100,7 @@
                                         <form action="{{ url_for('deadline_delete', deadline_id=d.id) }}" method="post" class="mb-0">
                                             <input type="hidden" name="back" value="{{ url_for('deadlines') }}">
                                             <button class="button button--ghost button--small" type="submit"
-                                                data-confirm="Delete this deadline and its lead-up steps? This cannot be undone.">Delete</button>
+                                                data-confirm="Delete this deadline and its lead-up steps permanently? This cannot be undone.">Delete</button>
                                         </form>
                                     </div>
                                 </td>

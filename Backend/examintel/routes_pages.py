@@ -234,7 +234,7 @@ def document_delete(document_id):
     if not doc:
         abort(404)
     repo.delete_document(_uid(), document_id)
-    flash("Document removed.", "success")
+    flash("Document and its extracted data were permanently deleted.", "success")
     return redirect(url_for("examintel.documents", workspace_id=doc["workspace_id"]))
 
 

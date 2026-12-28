@@ -36,7 +36,7 @@
     event.preventDefault();
     var id = button.getAttribute("data-stash-delete");
     var title = button.getAttribute("data-stash-title") || "this document";
-    if (!window.confirm("Delete \u201C" + title + "\u201D and all its cards? This can't be undone.")) return;
+    if (!window.confirm("Permanently delete \u201C" + title + "\u201D and all its cards? This can't be undone.")) return;
     button.disabled = true;
     del("/api/stash/documents/" + encodeURIComponent(id)).then(function (res) {
       if (!res.ok) { toast.error(res.error || "Couldn't delete the document."); button.disabled = false; return; }

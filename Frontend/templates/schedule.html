@@ -153,7 +153,7 @@
                                     <form action="{{ url_for('calendar_delete', event_id=event.id) }}" method="post"
                                         class="mb-0">
                                         <button class="button button--ghost button--small" type="submit"
-                                            data-confirm="Delete this calendar event? This action cannot be undone.">Delete</button>
+                                            data-confirm="Delete this calendar event permanently? This action cannot be undone.">Delete</button>
                                     </form>
                                 </td>
                             </tr>
@@ -334,7 +334,7 @@
                                             class="mb-0">
                                             <input type="hidden" name="back" value="{{ url_for('schedule') }}">
                                             <button class="button button--ghost button--small" type="submit"
-                                                data-confirm="Delete this deadline and its lead-up steps? This cannot be undone.">Delete</button>
+                                                data-confirm="Delete this deadline and its lead-up steps permanently? This cannot be undone.">Delete</button>
                                         </form>
                                     </div>
                                 </td>

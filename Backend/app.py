@@ -134,6 +134,8 @@ app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
 # Secret key for session cookies. In production, move this to an env variable.
 app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "study-planner-dev-secret")
+# Bound request bodies (Drive uploads allow MAX_UPLOAD_BYTES plus multipart overhead).
+app.config["MAX_CONTENT_LENGTH"] = google_drive.MAX_UPLOAD_BYTES + (1024 * 1024)
 
 
 def _csrf_token():
@@ -169,7 +171,7 @@ def validate_sensitive_post_csrf():
         or not hmac.compare_digest(expected.encode("utf-8"), supplied.encode("utf-8"))
     ):
         if request.path.startswith("/api/drive/"):
-            return jsonify({"ok": False, "error": "CSRF validation failed."}), 400
+            return jsonify({"ok": False, "error": "Your session security token is missing or expired. Refresh this page and try again."}), 400
         abort(400, description="CSRF validation failed.")
     return None
 
@@ -1078,6 +1080,9 @@ def handle_request_too_large(error):
     if request.path == "/settings/avatar":
         flash("That image is larger than 5 MB. Please choose a smaller file.", "error")
         return redirect(url_for("settings"))
+    if request.path.startswith("/api/drive/"):
+        max_mb = max(1, google_drive.MAX_UPLOAD_BYTES // (1024 * 1024))
+        return jsonify({"ok": False, "error": f"File is too large. Maximum upload size is {max_mb} MB."}), 413
     return error
 
 
@@ -1796,6 +1801,8 @@ def api_drive_resources():
 @login_required
 def api_drive_upload():
     user = current_user()
+    if not user:
+        return jsonify({"ok": False, "error": "Your session is no longer valid. Please sign in again."}), 401
     conn, err = _drive_auth_guard(user["id"])
     if err:
         return jsonify({"ok": False, "error": err[0]}), err[1]
@@ -1820,7 +1827,16 @@ def api_drive_upload():
         db.log_audit(user["id"], "drive_upload", json.dumps({"resource_id": res["id"], "course": course.get("code"), "name": res.get("title")})[:500])
         return jsonify({"ok": True, "resource": google_drive._resource_row_to_dict(res)})
     except google_drive.DriveError as exc:
-        code = 401 if exc.reauth else 400
+        if exc.reauth:
+            code = 401
+        elif exc.status and 400 <= exc.status < 500 and exc.status != 401:
+            code = exc.status
+        else:
+            code = 400
+        app.logger.warning(
+            "Drive upload rejected for user %s (file=%r, body_bytes=%s): %s",
+            user["id"], (file.filename or "")[:120], request.content_length, exc,
+        )
         return jsonify({"ok": False, "error": str(exc), "reauth": exc.reauth}), code
     except Exception:
         app.logger.exception("Google Drive upload failed")
@@ -2100,6 +2116,9 @@ def subject(slug):
         google_drive_connected=bool(drive_conn and drive_conn.get("connected")),
         google_drive_configured=google_drive.configured(),
         drive_categories=google_drive.RESOURCE_CATEGORIES,
+        google_drive_max_upload_bytes=google_drive.MAX_UPLOAD_BYTES,
+        google_drive_max_upload_mb=max(1, google_drive.MAX_UPLOAD_BYTES // (1024 * 1024)),
+        google_drive_accept=google_drive.ALLOWED_UPLOAD_ACCEPT,
         google_drive_picker_key=google_drive.picker_api_key(),
         google_client_id=get_google_client_id(),
         google_drive_app_id=(os.environ.get("GOOGLE_APP_ID") or google_drive.client_id().split("-")[0] if google_drive.client_id() else ""),
@@ -2573,13 +2592,11 @@ def courses_update(course_id):
 @app.post("/courses/<course_id>/delete")
 @login_required
 def courses_delete(course_id):
-    """Delete a course after detaching its planner and activity references."""
+    """Permanently delete a course and all of its course-scoped data."""
     user = current_user()
-    planner.unlink_course(user["id"], course_id)
-    db.unlink_course_activity(user["id"], course_id)
     if courses_mod.delete_course(user["id"], course_id):
         flash(
-            "Course deleted. Its deadlines, notes and sessions were kept but unlinked.",
+            "Course and all of its course data were permanently deleted.",
             "success",
         )
     else:

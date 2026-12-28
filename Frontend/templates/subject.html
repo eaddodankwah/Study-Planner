@@ -67,7 +67,7 @@
                 </div>
                 {% else %}
                 <div class="form-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:.75rem;margin-bottom:1rem;">
-                    <div class="form-field"><label class="form-label" for="drive-file">Upload file</label><input id="drive-file" type="file"></div>
+                    <div class="form-field"><label class="form-label" for="drive-file">Upload file</label><input id="drive-file" type="file" accept="{{ google_drive_accept or '.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.odt,.ods,.odp,.txt,.md,.markdown,.csv,.json,.png,.jpg,.jpeg,.gif,.webp,.bmp,.mp3,.mp4,.zip' }}"><small class="text-muted">Max {{ google_drive_max_upload_mb or 25 }} MB per file. PDF, Office, OpenDocument, text/Markdown/CSV, images, MP3/MP4, ZIP.</small></div>
                     <div class="form-field"><label class="form-label" for="drive-category">Category</label>
                         <select id="drive-category" class="form-input">
                             {% for c in drive_categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
@@ -91,6 +91,17 @@
                 </div>
                 <div id="drive-resource-list" class="material-list" aria-live="polite"></div>
                 <p id="drive-empty" class="text-muted" style="display:none;">No Drive resources for this course yet.</p>
+                <div id="drive-preview" class="material-viewer" style="display:none;margin-top:1rem;" aria-live="polite">
+                    <div class="material-viewer__header">
+                        <strong id="drive-preview-title">Document preview</strong>
+                        <div style="display:flex;gap:.5rem;flex-wrap:wrap;">
+                            <a id="drive-preview-open" class="button button--small button--ghost" target="_blank" rel="noopener" style="display:none;">Open in Google Drive</a>
+                            <a id="drive-preview-download" class="button button--small button--ghost" href="#">Download</a>
+                            <button id="drive-preview-close" class="button button--small button--ghost" type="button">Close preview</button>
+                        </div>
+                    </div>
+                    <div id="drive-preview-body"></div>
+                </div>
                 {% endif %}
             </section>
 
@@ -139,7 +150,7 @@
                 <p class="text-muted">No legacy materials uploaded yet.</p>
                 {% endif %}
             </section>
-            <script>window.__DRIVE_CONFIG__ = {{ {'connected': google_drive_connected, 'configured': google_drive_configured, 'pickerApiKey': google_drive_picker_key, 'clientId': google_client_id, 'appId': google_drive_app_id, 'scope': google_drive_scope} | tojson }};</script>
+            <script>window.__DRIVE_CONFIG__ = {{ {'connected': google_drive_connected, 'configured': google_drive_configured, 'pickerApiKey': google_drive_picker_key, 'clientId': google_client_id, 'appId': google_drive_app_id, 'scope': google_drive_scope, 'maxUploadBytes': google_drive_max_upload_bytes or 26214400} | tojson }};</script>
             <script src="{{ url_for('static', filename='js/drive_resources.js') }}"></script>
             {% endif %}
 
@@ -153,7 +164,8 @@
                 <div class="collab-status collab-status--member">
                     <strong>You're a member of this collaboration.</strong>
                     <form class="inline-form" action="{{ url_for('collab_leave', slug=subject.slug) }}" method="post">
-                        <button class="button button--small button--ghost" type="submit">Leave</button>
+                        <button class="button button--small button--ghost" type="submit"
+                            data-confirm="Leave this collaboration? You will lose access to its shared materials and quizzes.">Leave</button>
                     </form>
                 </div>
                 {% else %}

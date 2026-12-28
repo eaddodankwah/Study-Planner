@@ -74,7 +74,7 @@
                     <form method="POST" action="{{ url_for('notes_delete', note_id=n.id) }}" class="inline-form">
                         <input type="hidden" name="back" value="{{ url_for('notes') }}">
                         <button type="submit" class="button button--ghost"
-                            data-confirm="Delete this note? This action cannot be undone.">Delete</button>
+                            data-confirm="Delete this note permanently? This action cannot be undone.">Delete</button>
                     </form>
                 </td>
             </tr>

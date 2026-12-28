@@ -430,7 +430,7 @@
                 </form>
                 {% if user.avatar_path %}<form method="post" action="{{ url_for('settings_avatar') }}"><input
                         type="hidden" name="remove" value="1"><button class="button button--ghost button--small"
-                        type="submit" data-confirm="Remove your profile photo?">Remove photo</button></form>{% endif
+                        type="submit" data-confirm="Remove your profile photo permanently?">Remove photo</button></form>{% endif
                 %}
             </div>
         </div>
@@ -492,7 +492,7 @@
                     {% if google_drive_connection and google_drive_connection.connected %}
                         <form method="post" action="{{ url_for('google_drive_sync_now') }}"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><button class="button button--small button--ghost" type="submit">Sync now</button></form>
                         <form method="post" action="{{ url_for('google_drive_ensure_folders') }}"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><button class="button button--small button--ghost" type="submit">Create course folders</button></form>
-                        <form method="post" action="{{ url_for('google_drive_disconnect') }}" onsubmit="return confirm('Disconnect Google Drive? Files already in your Google Drive will NOT be deleted.');"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><button class="button button--small button--ghost" type="submit">Disconnect</button></form>
+                        <form method="post" action="{{ url_for('google_drive_disconnect') }}" onsubmit="return confirm('Disconnect Google Drive? Study Planner will delete its saved Drive connection and resource records from the database; files already in your Google Drive will NOT be deleted.');"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><button class="button button--small button--ghost" type="submit">Disconnect</button></form>
                     {% else %}
                         <a class="button button--small" href="{{ url_for('oauth_google_drive_start') }}">Connect Google Drive</a>
                     {% endif %}
@@ -1031,6 +1031,7 @@
             document.querySelectorAll('[data-ai-disconnect]').forEach(function (btn) {
                 btn.addEventListener('click', async function () {
                     var provider = btn.getAttribute('data-ai-disconnect');
+                    if (!window.confirm('Disconnect ' + provider + ' and permanently remove its saved API key from Study Planner?')) return;
                     btn.disabled = true;
                     try {
                         var resp = await fetch('/api/ai/connections/' + encodeURIComponent(provider), { method: 'DELETE' });

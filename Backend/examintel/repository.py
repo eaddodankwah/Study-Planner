@@ -372,11 +372,13 @@ def update_document(user_id, document_id, updates):
 
 
 def delete_document(user_id, document_id):
-    _write("DELETE FROM ei_documents WHERE id = ? AND user_id = ?", (document_id, user_id))
-    # Keep orphan references harmless: analysis renumbers topics/questions on the
-    # next run, and evidence rows simply stop pointing at a live document.
-    _write("UPDATE ei_exam_questions SET document_id = '' WHERE document_id = ? AND user_id = ?",
+    # Permanently delete the document, its extracted text, and every question
+    # or evidence row sourced from it so nothing is left orphaned in the DB.
+    _write("DELETE FROM ei_exam_questions WHERE document_id = ? AND user_id = ?",
            (document_id, user_id))
+    _write("DELETE FROM ei_evidence WHERE document_id = ? AND user_id = ?",
+           (document_id, user_id))
+    _write("DELETE FROM ei_documents WHERE id = ? AND user_id = ?", (document_id, user_id))
 
 
 # ---------------------------------------------------------------------------

@@ -10,11 +10,13 @@ events/deadlines/tasks and db notes/sessions keep linking to courses without
 an id-space migration.
 """
 
+import json
 import uuid
 
 from flask import url_for
 
 import db
+import storage
 
 COURSE_COLORS = ["navy", "teal", "orange", "green", "purple", "red"]
 DEFAULT_TERM = "Fall 2026"
@@ -145,17 +147,170 @@ def update_course(user_id, course_id, **fields):
 
 
 def delete_course(user_id, course_id):
-    """Delete a course row, scoped to its owner."""
+    """Permanently delete a course and every row that belongs to it.
+
+    Earlier versions only unlinked notes, sessions and planner records, leaving
+    them orphaned in the database forever. Deleting a course now removes its
+    course-scoped rows (including Stash document blobs and Drive resource
+    references), scoped to the owner, in one transaction. Files already stored
+    in the user's Google Drive are deliberately left untouched.
+    """
     conn = db._conn_context()
+    stash_keys = []
+    cleanup_subject_slug = False
     try:
+        row = conn.execute(
+            "SELECT * FROM courses WHERE id = ? AND user_id = ?",
+            (course_id, user_id),
+        ).fetchone()
+        if not row:
+            return False
+        course = dict(row)
+        code = course.get("course_code") or ""
+        slug = course_slug(code)
+
+        # Subject-level collaboration data (materials, legacy quizzes, invite
+        # code) is keyed by the shared slug. Only clear it when no other user
+        # still has a course with the same code, so deleting a duplicate course
+        # never destroys a classmate's shared material.
+        other = conn.execute(
+            "SELECT id FROM courses WHERE course_code = ? AND id != ? LIMIT 1",
+            (code, course_id),
+        ).fetchone()
+        cleanup_subject_slug = other is None
+
+        docs = conn.execute(
+            "SELECT storage_key FROM stash_documents WHERE user_id = ? AND course_id = ?",
+            (user_id, course_id),
+        ).fetchall()
+        for doc in docs:
+            key = doc["storage_key"]
+            if key:
+                stash_keys.append(key)
+
+        doc_sub = (
+            "SELECT id FROM stash_documents WHERE user_id = ? AND course_id = ?"
+        )
+        card_sub = (
+            "SELECT id FROM stash_cards WHERE document_id IN (" + doc_sub + ")"
+        )
+        for sql in (
+            "DELETE FROM stash_card_states WHERE card_id IN (" + card_sub + ")",
+            "DELETE FROM stash_highlights WHERE card_id IN (" + card_sub + ")",
+            "DELETE FROM stash_notes WHERE card_id IN (" + card_sub + ")",
+            "DELETE FROM stash_progress WHERE document_id IN (" + doc_sub + ")",
+            "DELETE FROM stash_jobs WHERE document_id IN (" + doc_sub + ")",
+            "DELETE FROM stash_cards WHERE document_id IN (" + doc_sub + ")",
+            "DELETE FROM stash_chunks WHERE document_id IN (" + doc_sub + ")",
+            "DELETE FROM stash_sections WHERE document_id IN (" + doc_sub + ")",
+            "DELETE FROM stash_documents WHERE user_id = ? AND course_id = ?",
+        ):
+            conn.execute(sql, (user_id, course_id))
+
+        conn.execute(
+            "DELETE FROM notes WHERE user_id = ? AND (course_id = ? OR slug = ?)",
+            (user_id, course_id, slug),
+        )
+        conn.execute(
+            "DELETE FROM sessions WHERE user_id = ? AND (course_id = ? OR slug = ?"
+            " OR task_id IN (SELECT id FROM planner_tasks WHERE user_id = ? AND course_id = ?))",
+            (user_id, course_id, slug, user_id, course_id),
+        )
+        conn.execute(
+            "DELETE FROM planner_tasks WHERE user_id = ? AND (course_id = ?"
+            " OR deadline_id IN (SELECT id FROM planner_deadlines WHERE user_id = ? AND course_id = ?))",
+            (user_id, course_id, user_id, course_id),
+        )
+        conn.execute(
+            "DELETE FROM planner_deadlines WHERE user_id = ? AND course_id = ?",
+            (user_id, course_id),
+        )
+        conn.execute(
+            "DELETE FROM planner_events WHERE user_id = ? AND course_id = ?",
+            (user_id, course_id),
+        )
+        conn.execute(
+            "DELETE FROM personal_quizzes WHERE user_id = ? AND subject_slug = ?",
+            (user_id, slug),
+        )
+        conn.execute(
+            "DELETE FROM academic_resources WHERE user_id = ?"
+            " AND (course_id = ? OR course_code = ?)",
+            (user_id, course_id, code),
+        )
+        conn.execute(
+            "DELETE FROM drive_folders WHERE user_id = ?"
+            " AND (course_id = ? OR course_code = ?)",
+            (user_id, course_id, code),
+        )
+        conn.execute(
+            "DELETE FROM memberships WHERE user_id = ? AND slug = ?",
+            (user_id, slug),
+        )
+        if cleanup_subject_slug:
+            conn.execute(
+                "DELETE FROM attempts WHERE quiz_id IN"
+                " (SELECT id FROM quizzes WHERE subject = ?)",
+                (slug,),
+            )
+            for sql, params in (
+                ("DELETE FROM quizzes WHERE subject = ?", (slug,)),
+                ("DELETE FROM materials WHERE slug = ?", (slug,)),
+                ("DELETE FROM subject_codes WHERE slug = ?", (slug,)),
+            ):
+                conn.execute(sql, params)
+
+        # Onboarding keeps a list of chosen course codes and re-seeds missing
+        # course rows on every boot. Drop this code so a deleted course is not
+        # resurrected on the next deploy.
+        user_row = conn.execute(
+            "SELECT courses_json FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
+        if user_row is not None:
+            try:
+                codes = json.loads(user_row["courses_json"] or "[]")
+            except (TypeError, ValueError):
+                codes = []
+            if isinstance(codes, list):
+                kept = [
+                    c for c in codes
+                    if db.normalize_course_code(c) != code
+                ]
+                if len(kept) != len(codes):
+                    conn.execute(
+                        "UPDATE users SET courses_json = ? WHERE id = ?",
+                        (json.dumps(kept), user_id),
+                    )
+
         cur = conn.execute(
             "DELETE FROM courses WHERE id = ? AND user_id = ?",
             (course_id, user_id),
         )
         conn.commit()
-        return cur.rowcount > 0
+        deleted = cur.rowcount > 0
     finally:
         conn.close()
+
+    if deleted:
+        if stash_keys:
+            try:
+                from stash import security as stash_security
+            except Exception:
+                stash_security = None
+            if stash_security is not None:
+                for key in stash_keys:
+                    try:
+                        stash_security.delete_source(key)
+                    except Exception:
+                        # The database rows are already gone; a missing blob
+                        # must not make the course-delete response fail.
+                        pass
+        if cleanup_subject_slug:
+            try:
+                storage.delete_prefix(storage.material_prefix(slug))
+            except Exception:
+                pass
+    return deleted
 
 
 def upsert_course(user_id, course_code, id=None, **fields):

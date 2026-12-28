@@ -156,7 +156,8 @@
                         {% if can_edit %}
                         <form class="inline-form" action="{{ url_for('collab.task_remove_dependency', workspace_id=ws_id, task_id=task.id) }}" method="post">
                             <input type="hidden" name="depends_on_id" value="{{ dep.id }}">
-                            <button class="button button--ghost button--small" type="submit">Remove</button>
+                            <button class="button button--ghost button--small" type="submit"
+                                data-confirm="Remove this task dependency permanently?">Remove</button>
                         </form>
                         {% endif %}
                     </li>

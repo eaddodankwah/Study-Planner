@@ -1516,6 +1516,21 @@
   background: var(--color-surface);
 }
 
+.material-viewer__text {
+  margin: 0;
+  padding: var(--space-3);
+  max-height: 34rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.875rem;
+  line-height: 1.55;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
 @media (max-width: 42rem) {
   .material-viewer__header {
     align-items: flex-start;
