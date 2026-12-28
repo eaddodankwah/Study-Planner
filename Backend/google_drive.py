@@ -476,12 +476,24 @@ def _get_refresh_token(row):
 def get_access_token(user_id):
     row = get_connection(user_id)
     if not row or row.get("status") == "disconnected":
-        raise DriveError("Google Drive is not connected.", reauth=True)
+        raise DriveError("Google Drive is not connected.", status=401, reauth=True)
     refresh = _get_refresh_token(row)
-    payload = refresh_access_token(refresh)
+    try:
+        payload = refresh_access_token(refresh)
+    except DriveError as exc:
+        if exc.reauth:
+            mark_connection_status(user_id, "reauth_required", str(exc))
+            raise DriveError(
+                "Your Google Drive authorization expired or was revoked. Reconnect Google Drive in Settings (Storage & Integrations) and try again.",
+                status=401,
+                code=exc.code or "invalid_grant",
+                reauth=True,
+            ) from exc
+        raise
     access = payload.get("access_token")
     if not access:
-        raise DriveError("Google did not return an access token.", reauth=True)
+        mark_connection_status(user_id, "reauth_required", "Google did not return an access token.")
+        raise DriveError("Google did not return an access token. Please reconnect Google Drive.", status=401, reauth=True)
     expires_in = int(payload.get("expires_in") or 3600)
     expiry = int(time.time()) + max(60, expires_in - 60)
     new_refresh = payload.get("refresh_token")

@@ -143,11 +143,18 @@
       if (res.status === 502 || res.status === 503 || res.status === 504) {
         throw new Error(data.error || 'The server took too long to respond or is restarting. Please try the upload again.');
       }
-      if(!res.ok || data.ok===false) throw new Error(data.error || `Upload failed (HTTP ${res.status}). Please try again.`);
+      if(!res.ok || data.ok===false){
+        const err = new Error(data.error || `Upload failed (HTTP ${res.status}). Please try again.`);
+        err.reauth = !!data.reauth;
+        throw err;
+      }
       if(fileEl) fileEl.value=''; if(descEl) descEl.value='';
       setStatus('Uploaded to Google Drive.');
       await load();
-    } catch(e){ setStatus(e.message || 'Upload failed.', true); }
+    } catch(e){
+      if(e && e.reauth) setStatus(e.message || 'Google Drive needs reconnection. Open Settings > Storage & Integrations.', true);
+      else setStatus(e.message || 'Upload failed.', true);
+    }
     finally { uploadBtn.disabled=false; if(progressEl) progressEl.style.display='none'; }
   }
 

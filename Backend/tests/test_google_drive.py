@@ -357,6 +357,27 @@ class GoogleDriveUploadReliabilityTest(unittest.TestCase):
         self.assertFalse(ctx.exception.reauth)
         self.assertIn("storage is full", str(ctx.exception))
 
+    def test_expired_refresh_token_marks_connection_reauth_required(self):
+        expired = google_drive.DriveError(
+            "Token has been expired or revoked.", status=400, code="invalid_grant", reauth=True
+        )
+        with (
+            mock.patch.object(
+                google_drive,
+                "get_connection",
+                return_value={"status": "connected", "encrypted_refresh_token": "enc"},
+            ),
+            mock.patch.object(google_drive, "_get_refresh_token", return_value="rt"),
+            mock.patch.object(google_drive, "refresh_access_token", side_effect=expired),
+            mock.patch.object(google_drive, "mark_connection_status") as mark,
+        ):
+            with self.assertRaises(google_drive.DriveError) as ctx:
+                google_drive.get_access_token("user-1")
+        self.assertTrue(ctx.exception.reauth)
+        self.assertEqual(ctx.exception.status, 401)
+        self.assertIn("Reconnect Google Drive", str(ctx.exception))
+        mark.assert_called_once_with("user-1", "reauth_required", "Token has been expired or revoked.")
+
     def test_cached_child_folder_with_wrong_parent_is_dropped(self):
         stale = {"id": "row-1", "google_folder_id": "old-year-folder", "folder_name": "2025", "parent_google_id": "old-root"}
         with mock.patch.object(google_drive.db, "_execute") as execute:
