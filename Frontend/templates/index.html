@@ -22,7 +22,16 @@
         </div>
     </div>
 
-    {% if next_step %}
+    {% if not home_errors.get('subjects') and not subjects %}
+    <div class="home-next home-next--subjects">
+        <span class="home-next__label">Start here</span>
+        <a class="home-next__link" href="{{ url_for('courses') }}">
+            <span class="home-next__eyebrow">First step</span>
+            <span class="home-next__title">Add your first course</span>
+            <span class="home-next__meta">Your courses give the planner a place to organize tasks, notes, and study time.</span>
+        </a>
+    </div>
+    {% elif next_step %}
     <div class="home-next home-next--{{ next_step.kind }}">
         <span class="home-next__label">{{ 'Needs your attention' if next_step.kind == 'urgent' else 'Your next step' }}</span>
         <a class="home-next__link" href="{{ next_step.href }}">
@@ -143,162 +152,166 @@
         {% endif %}
     </section>
 
-    <section class="card home-section home-section--deadlines{% if home_errors.get('deadlines') %} is-error{% endif %}" id="section-deadlines">
+    <section class="card home-section home-section--workload" aria-labelledby="workload-heading">
         <div class="dashboard-heading">
-            <h3 class="card__title mb-0">Upcoming Deadlines</h3>
-            <a class="button button--ghost button--small" href="{{ url_for('deadlines') }}">Manage</a>
+            <h3 class="card__title mb-0" id="workload-heading">Deadlines &amp; tasks</h3>
+            <p class="text-muted mb-0">See what's coming up and choose what to work on next.</p>
         </div>
-        {% if home_errors.get('deadlines') %}
-        <div class="empty-state empty-state--error">
-            <span class="empty-state__icon" aria-hidden="true">!</span>
-            <p class="empty-state__title">Couldn't load deadlines</p>
-            <p class="empty-state__body">{{ home_errors.deadlines }}</p>
-        </div>
-        {% elif deadlines %}
-        <table class="data-table">
-            <thead>
-                <tr>
-                    <th>Item</th>
-                    <th>Type</th>
-                    <th>Due</th>
-                    <th>Status</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for d in deadlines[:5] %}
-                <tr>
-                    <td><a href="{{ url_for('deadline_detail', deadline_id=d.id) }}">{{ d.title }}</a></td>
-                    <td>{{ d.type }}</td>
-                    <td>{{ d.due_date }}</td>
-                    <td>{% if d.status == 'done' %}<span class="badge badge--done">done</span>{% else %}<span
-                            class="badge badge--open">open</span>{% endif %}</td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-        {% else %}
-        <div class="empty-state empty-state--info">
-            <span class="empty-state__icon" aria-hidden="true">◷</span>
-            <p class="empty-state__title">Nothing due yet</p>
-            <p class="empty-state__body">When a brief lands, drop it here and Study Planner builds the backward plan for you.</p>
-            <div class="empty-state__action">
-                <a class="button button--ghost button--small" href="{{ url_for('deadlines') }}">Add a deadline</a>
-            </div>
-        </div>
-        {% endif %}
-    </section>
-
-    <section class="card home-section home-section--tasks{% if home_errors.get('tasks') %} is-error{% endif %}" id="section-tasks">
-        <div class="dashboard-heading">
-            <h3 class="card__title mb-0">Open Tasks</h3>
-            <a class="button button--ghost button--small" href="{{ url_for('schedule') }}">Manage</a>
-        </div>
-        {% if home_errors.get('tasks') %}
-        <div class="empty-state empty-state--error">
-            <span class="empty-state__icon" aria-hidden="true">!</span>
-            <p class="empty-state__title">Couldn't load tasks</p>
-            <p class="empty-state__body">{{ home_errors.tasks }}</p>
-        </div>
-        {% elif open_tasks %}
-        <ul class="task-list">
-            {% for t in open_tasks[:8] %}
-            <li class="task task--{{ t.priority }}">
-                <a class="task__link" href="{{ url_for('session_page', task_id=t.id) }}">{{ t.title }}</a>
-                <span class="text-muted">{{ t.estimated_minutes }} min</span>
-                <span class="badge badge--{{ t.priority }}">{{ t.priority }}</span>
-            </li>
-            {% endfor %}
-        </ul>
-        {% else %}
-        <div class="empty-state empty-state--warm">
-            <span class="empty-state__icon" aria-hidden="true">☐</span>
-            <p class="empty-state__title">All caught up</p>
-            <p class="empty-state__body">Nothing open right now. Start a focus block or sketch tomorrow's task earlier.</p>
-            <div class="empty-state__action">
-                <a class="button button--ghost button--small" href="{{ url_for('schedule') }}">Open schedule</a>
-            </div>
-        </div>
-        {% endif %}
-    </section>
-
-    <section class="card home-section home-section--subjects{% if home_errors.get('subjects') %} is-error{% endif %}" id="section-subjects">
-        <div class="dashboard-heading">
-            <h3 class="card__title mb-0">My Subjects</h3>
-            <a class="button button--ghost button--small" href="{{ url_for('courses') }}">Manage</a>
-            <p class="text-muted mb-0">Your courses arranged just like a school portal.</p>
-        </div>
-        {% if home_errors.get('subjects') %}
-        <div class="empty-state empty-state--error">
-            <span class="empty-state__icon" aria-hidden="true">!</span>
-            <p class="empty-state__title">Couldn't load your subjects</p>
-            <p class="empty-state__body">{{ home_errors.subjects }}</p>
-        </div>
-        {% elif subjects %}
-        <div class="course-grid">
-            {% for subject in subjects %}
-            <article class="course-card course-card--{{ subject.color }}">
-                <a class="course-card__header" href="{{ course_url(subject) }}">
-                    <span class="course-card__code">{{ subject.code }}</span>
-                    <span class="course-card__title">{{ subject.title }}</span>
-                </a>
-                <div class="course-card__body">
-                    <span class="course-card__meta-line">{{ subject.term }}</span>
+        <div class="home-workload-grid">
+            <section class="home-subsection home-section--deadlines{% if home_errors.get('deadlines') %} is-error{% endif %}"
+                id="section-deadlines" aria-labelledby="deadlines-heading">
+                <div class="home-subsection__heading">
+                    <h4 class="home-subsection__title" id="deadlines-heading">Upcoming deadlines</h4>
+                    <a class="button button--ghost button--small" href="{{ url_for('deadlines') }}">View all</a>
                 </div>
-                {% if subject.instructor and subject.instructor != 'To be assigned' %}
-                <div class="course-card__instructor">{{ subject.instructor }}</div>
-                {% endif %}
-                {% if subject.title == 'To be assigned' %}
-                <div class="course-card__todo"><a href="{{ url_for('courses') }}">Add details</a></div>
+                {% if home_errors.get('deadlines') %}
+                <div class="empty-state empty-state--error">
+                    <p class="empty-state__title">Couldn't load deadlines</p>
+                    <p class="empty-state__body">{{ home_errors.deadlines }}</p>
+                </div>
+                {% elif deadlines %}
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>Item</th>
+                            <th>Type</th>
+                            <th>Due</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for d in deadlines[:5] %}
+                        <tr>
+                            <td><a href="{{ url_for('deadline_detail', deadline_id=d.id) }}">{{ d.title }}</a></td>
+                            <td>{{ d.type }}</td>
+                            <td>{{ d.due_date }}</td>
+                            <td>{% if d.status == 'done' %}<span class="badge badge--done">done</span>{% else %}<span
+                                    class="badge badge--open">open</span>{% endif %}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
                 {% else %}
-                <div class="course-card__hint">Open subject →</div>
+                <div class="empty-state empty-state--info home-empty-compact">
+                    <p class="empty-state__title">No deadlines yet</p>
+                    <p class="empty-state__body">Add one to plan backward from a due date.</p>
+                    <a class="button button--ghost button--small" href="{{ url_for('deadlines') }}">Add a deadline</a>
+                </div>
                 {% endif %}
-            </article>
-            {% endfor %}
+            </section>
+
+            <section class="home-subsection home-section--tasks{% if home_errors.get('tasks') %} is-error{% endif %}"
+                id="section-tasks" aria-labelledby="tasks-heading">
+                <div class="home-subsection__heading">
+                    <h4 class="home-subsection__title" id="tasks-heading">Open tasks</h4>
+                    <a class="button button--ghost button--small" href="{{ url_for('schedule') }}">View all</a>
+                </div>
+                {% if home_errors.get('tasks') %}
+                <div class="empty-state empty-state--error">
+                    <p class="empty-state__title">Couldn't load tasks</p>
+                    <p class="empty-state__body">{{ home_errors.tasks }}</p>
+                </div>
+                {% elif open_tasks %}
+                <ul class="task-list">
+                    {% for t in open_tasks[:8] %}
+                    <li class="task task--{{ t.priority }}">
+                        <a class="task__link" href="{{ url_for('session_page', task_id=t.id) }}">{{ t.title }}</a>
+                        <span class="text-muted">{{ t.estimated_minutes }} min</span>
+                        <span class="badge badge--{{ t.priority }}">{{ t.priority }}</span>
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% else %}
+                <div class="empty-state empty-state--warm home-empty-compact">
+                    <p class="empty-state__title">No open tasks</p>
+                    <p class="empty-state__body">Add a task or start a focus session.</p>
+                    <a class="button button--ghost button--small" href="{{ url_for('schedule') }}">Open schedule</a>
+                </div>
+                {% endif %}
+            </section>
         </div>
-        {% else %}
-        <div class="empty-state">
-            <span class="empty-state__icon" aria-hidden="true">▦</span>
-            <p class="empty-state__title">Your subjects will live here</p>
-            <p class="empty-state__body"><a href="{{ url_for('courses') }}">Add a course</a> to begin.</p>
-        </div>
-        {% endif %}
     </section>
 
-    <section class="card home-section home-section--workspaces{% if home_errors.get('workspaces') %} is-error{% endif %}" id="section-workspaces">
+    <section class="card home-section home-section--spaces" aria-labelledby="spaces-heading">
         <div class="dashboard-heading">
-            <h3 class="card__title mb-0">Group Workspaces</h3>
-            <a class="button button--ghost button--small" href="{{ url_for('collab.workspace_list') }}">Manage</a>
+            <h3 class="card__title mb-0" id="spaces-heading">Courses &amp; groups</h3>
+            <p class="text-muted mb-0">Your study spaces, together in one place.</p>
         </div>
-        {% if home_errors.get('workspaces') %}
-        <div class="empty-state empty-state--error">
-            <span class="empty-state__icon" aria-hidden="true">!</span>
-            <p class="empty-state__title">Couldn't load workspaces</p>
-            <p class="empty-state__body">{{ home_errors.workspaces }}</p>
+        <div class="home-spaces-grid">
+            <section class="home-subsection home-section--subjects{% if home_errors.get('subjects') %} is-error{% endif %}"
+                id="section-subjects" aria-labelledby="subjects-heading">
+                <div class="home-subsection__heading">
+                    <h4 class="home-subsection__title" id="subjects-heading">Courses</h4>
+                    <a class="button button--ghost button--small" href="{{ url_for('courses') }}">Manage</a>
+                </div>
+                {% if home_errors.get('subjects') %}
+                <div class="empty-state empty-state--error">
+                    <p class="empty-state__title">Couldn't load courses</p>
+                    <p class="empty-state__body">{{ home_errors.subjects }}</p>
+                </div>
+                {% elif subjects %}
+                <div class="course-grid">
+                    {% for subject in subjects %}
+                    <article class="course-card course-card--{{ subject.color }}">
+                        <a class="course-card__header" href="{{ course_url(subject) }}">
+                            <span class="course-card__code">{{ subject.code }}</span>
+                            <span class="course-card__title">{{ subject.title }}</span>
+                        </a>
+                        <div class="course-card__body">
+                            <span class="course-card__meta-line">{{ subject.term }}</span>
+                        </div>
+                        {% if subject.instructor and subject.instructor != 'To be assigned' %}
+                        <div class="course-card__instructor">{{ subject.instructor }}</div>
+                        {% endif %}
+                        {% if subject.title == 'To be assigned' %}
+                        <div class="course-card__todo"><a href="{{ url_for('courses') }}">Add details</a></div>
+                        {% else %}
+                        <div class="course-card__hint">Open course →</div>
+                        {% endif %}
+                    </article>
+                    {% endfor %}
+                </div>
+                {% else %}
+                <div class="empty-state home-empty-compact">
+                    <p class="empty-state__title">No courses yet</p>
+                    <p class="empty-state__body">Add one to organize your study plan.</p>
+                    <a class="button button--ghost button--small" href="{{ url_for('courses') }}">Add a course</a>
+                </div>
+                {% endif %}
+            </section>
+
+            <section class="home-subsection home-section--workspaces{% if home_errors.get('workspaces') %} is-error{% endif %}"
+                id="section-workspaces" aria-labelledby="workspaces-heading">
+                <div class="home-subsection__heading">
+                    <h4 class="home-subsection__title" id="workspaces-heading">Group workspaces</h4>
+                    <a class="button button--ghost button--small" href="{{ url_for('collab.workspace_list') }}">Manage</a>
+                </div>
+                {% if home_errors.get('workspaces') %}
+                <div class="empty-state empty-state--error">
+                    <p class="empty-state__title">Couldn't load workspaces</p>
+                    <p class="empty-state__body">{{ home_errors.workspaces }}</p>
+                </div>
+                {% elif workspaces %}
+                <ul class="task-list">
+                    {% for ws in workspaces[:6] %}
+                    <li class="task">
+                        <a class="task__link" href="{{ url_for('collab.workspace_detail', workspace_id=ws.id) }}">
+                            <strong>{{ ws.course_code or 'GROUP' }}</strong> — {{ ws.name }}
+                        </a>
+                        <span class="text-muted">{{ ws.num_tasks }} task{{ 's' if ws.num_tasks != 1 }} · {{ ws.member_count }}
+                            member{{ 's' if ws.member_count != 1 }}</span>
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% else %}
+                <div class="empty-state home-empty-compact">
+                    <p class="empty-state__title">No group workspaces</p>
+                    <p class="empty-state__body">Plan and work with classmates in a shared space.</p>
+                    <a class="button button--ghost button--small" href="{{ url_for('collab.workspace_list') }}">Create a workspace</a>
+                </div>
+                {% endif %}
+            </section>
         </div>
-        {% elif workspaces %}
-        <ul class="task-list">
-            {% for ws in workspaces[:6] %}
-            <li class="task">
-                <a class="task__link" href="{{ url_for('collab.workspace_detail', workspace_id=ws.id) }}">
-                    <strong>{{ ws.course_code or 'GROUP' }}</strong> — {{ ws.name }}
-                </a>
-                <span class="text-muted">{{ ws.num_tasks }} task{{ 's' if ws.num_tasks != 1 }} · {{ ws.member_count }}
-                    member{{ 's' if ws.member_count != 1 }}</span>
-            </li>
-            {% endfor %}
-        </ul>
-        {% else %}
-        <div class="empty-state">
-            <span class="empty-state__icon" aria-hidden="true">◎</span>
-            <p class="empty-state__title">No workspaces yet</p>
-            <p class="empty-state__body">Work with your study group on a shared project — tasks, chat, and deadlines in
-                one place.</p>
-            <div class="empty-state__action">
-                <a class="button button--ghost button--small" href="{{ url_for('collab.workspace_list') }}">Create a
-                    workspace</a>
-            </div>
-        </div>
-        {% endif %}
     </section>
 
 </div>

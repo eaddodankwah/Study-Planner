@@ -6,7 +6,7 @@
     <header class="page-header">
         <div class="container page-header__inner">
             <a class="page-header__brand" href="{{ url_for('home') }}"><img class="page-header__logo"
-                    src="{{ url_for('static', filename='img/logo.png') }}" alt="Study Planner"></a>
+                    src="{{ url_for('static', filename='img/study-planner-mark.svg') }}" alt=""><span>Study Planner</span></a>
             <div class="page-header__user">
                 <span class="page-header__welcome">Welcome, {{ user.display_name or user.name or 'Student' }}</span>
                 <a class="nav-bar__link" href="{{ url_for('logout') }}">Logout</a>
@@ -94,8 +94,8 @@
                         <label class="school-field__label" for="school">School / Institution</label>
                         <span class="school-field__status" data-status aria-hidden="true"></span>
                     </div>
-                    <ul class="school-field__listbox" id="school-listbox" role="listbox" aria-label="Institution suggestions" hidden></ul>
-                    <p class="school-field__hint" id="school-hint" aria-live="polite" hidden></p>
+                    <ul class="school-field__listbox" id="school-listbox" data-listbox role="listbox" aria-label="Institution suggestions" hidden></ul>
+                    <p class="school-field__hint" id="school-hint" data-hint aria-live="polite" hidden></p>
                     <p class="onboarding-card__error" id="school-error" hidden>Please enter your school so we can keep things relevant to you.</p>
                 </div>
                 <div class="onboard-actions">

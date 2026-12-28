@@ -14,12 +14,14 @@ import json
 import math
 import os
 import re
+import secrets
 import time
 import uuid
 
 from flask import (
     Flask,
     Response,
+    abort,
     flash,
     jsonify,
     redirect,
@@ -31,6 +33,7 @@ from flask import (
 )
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.utils import secure_filename
 
 import collab
@@ -131,6 +134,45 @@ app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
 # Secret key for session cookies. In production, move this to an env variable.
 app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "study-planner-dev-secret")
+
+
+def _csrf_token():
+    token = session.get("_csrf_token")
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session["_csrf_token"] = token
+    return token
+
+
+app.jinja_env.globals["csrf_token"] = _csrf_token
+
+
+@app.before_request
+def validate_sensitive_post_csrf():
+    protected_path = (
+        request.path == "/settings/signin"
+        or request.path.startswith("/settings/google-drive/")
+        or request.path.startswith("/api/drive/")
+    )
+    if (
+        request.method not in {"POST", "PUT", "PATCH", "DELETE"}
+        or not protected_path
+        or not session.get("user_id")
+    ):
+        return None
+
+    expected = session.get("_csrf_token")
+    supplied = request.headers.get("X-CSRF-Token") or request.form.get("_csrf_token")
+    if (
+        not expected
+        or not supplied
+        or not hmac.compare_digest(expected.encode("utf-8"), supplied.encode("utf-8"))
+    ):
+        if request.path.startswith("/api/drive/"):
+            return jsonify({"ok": False, "error": "CSRF validation failed."}), 400
+        abort(400, description="CSRF validation failed.")
+    return None
+
 
 # Every course/subject link anywhere goes through courses.course_url, exposed
 # to templates as a global so call sites can't drift into inline url_for.
@@ -676,7 +718,12 @@ def _drive_courses_for_user(user_id):
 def oauth_google_drive_start():
     """Start Google Drive OAuth (connects Drive to the signed-in user)."""
     if not google_drive.configured():
-        flash("Google Drive isn't configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in environment settings.", "error")
+        flash(
+            "Google Drive needs GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and a "
+            "strong SECRET_KEY (optionally with GOOGLE_TOKEN_ENCRYPTION_KEY) "
+            "in environment settings.",
+            "error",
+        )
         return redirect(url_for("settings"))
     if not google_drive.client_secret():
         # drive.file + offline refresh requires confidential web client
@@ -787,12 +834,14 @@ def settings_password():
 @app.post("/settings/signin")
 @login_required
 def settings_signin():
-    """Save or remove the Google OAuth Client ID + secret (app-level setup).
+    """Save or remove the Google OAuth Client ID + secret (admin-only app setup).
 
     When Google sign-in is configured through the hosting environment
     (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET), the in-app form is locked so the
     Render dashboard stays the single source of truth for everyone.
     """
+    if not _is_admin():
+        abort(403)
     if google_configured_via_env():
         flash(
             "Google sign-in is managed in your hosting environment "
@@ -943,53 +992,93 @@ def settings_preferences():
 @app.post("/settings/avatar")
 @login_required
 def settings_avatar():
-    """Store a small profile image locally; replace/remove is immediately visible."""
+    """Store a small profile image; replace/remove is immediately visible."""
     user = current_user()
     uploaded = request.files.get("avatar")
     remove = request.form.get("remove") == "1"
     if remove:
-        # Delete the bytes too, not just the pointer, so a removed photo stops
-        # taking up storage.
         old = user.get("avatar_path")
-        if old:
-            storage.delete(storage.profile_key(user["id"], _avatar_ext(old)))
-        db.update_user(user["id"], {"avatar_path": None})
+        try:
+            db.update_user(user["id"], {"avatar_path": None})
+            if old:
+                storage.delete(storage.profile_key(user["id"], _avatar_ext(old)))
+        except Exception:
+            app.logger.exception("Could not remove profile photo for user %s", user["id"])
+            flash("We couldn't completely remove your profile photo. Please try again.", "error")
+            return redirect(url_for("settings"))
         flash("Profile photo removed.", "success")
         return redirect(url_for("settings"))
     if not uploaded or not uploaded.filename:
         flash("Choose an image first.", "error")
         return redirect(url_for("settings"))
-    if uploaded.mimetype not in {"image/jpeg", "image/png", "image/gif", "image/webp"}:
+    extension_by_type = {
+        "image/jpeg": "jpg",
+        "image/png": "png",
+        "image/gif": "gif",
+        "image/webp": "webp",
+    }
+    if uploaded.mimetype not in extension_by_type:
         flash("Please choose a JPG, PNG, GIF, or WebP image.", "error")
         return redirect(url_for("settings"))
     uploaded.stream.seek(0, os.SEEK_END)
     size = uploaded.stream.tell()
     uploaded.stream.seek(0)
+    if size == 0:
+        flash("That image is empty. Please choose another photo.", "error")
+        return redirect(url_for("settings"))
     if size > MAX_PROFILE_IMAGE_BYTES:
         flash("That image is larger than 5 MB. Please choose a smaller file.", "error")
         return redirect(url_for("settings"))
-    extension = secure_filename(uploaded.filename).rsplit(".", 1)[-1].lower() if "." in uploaded.filename else {
-        "image/jpeg": "jpg",
-        "image/png": "png",
-        "image/gif": "gif",
-        "image/webp": "webp",
-    }[uploaded.mimetype]
+    extension = extension_by_type[uploaded.mimetype]
+    content = uploaded.stream.read()
+    signatures = {
+        "image/jpeg": lambda data: data.startswith(b"\xff\xd8\xff"),
+        "image/png": lambda data: data.startswith(b"\x89PNG\r\n\x1a\n"),
+        "image/gif": lambda data: data.startswith((b"GIF87a", b"GIF89a")),
+        "image/webp": lambda data: (
+            len(data) >= 12 and data.startswith(b"RIFF") and data[8:12] == b"WEBP"
+        ),
+    }
+    if not signatures[uploaded.mimetype](content):
+        flash("We couldn't read that file as an image. Please choose a valid JPG, PNG, GIF, or WebP photo.", "error")
+        return redirect(url_for("settings"))
     filename = f"{user['id']}.{extension}"
-    # Drop any previous photo stored under a different extension, otherwise
-    # changing a .png to a .jpg leaves the old bytes behind.
     previous = user.get("avatar_path")
+    try:
+        storage.save(
+            storage.profile_key(user["id"], extension),
+            content,
+            user_id=user["id"],
+            filename=filename,
+            content_type=uploaded.mimetype,
+        )
+        db.update_user(user["id"], {"avatar_path": filename})
+    except Exception:
+        app.logger.exception("Could not save profile photo for user %s", user["id"])
+        if not previous or previous != filename:
+            try:
+                storage.delete(storage.profile_key(user["id"], extension))
+            except Exception:
+                app.logger.exception("Could not clean up failed profile photo upload for user %s", user["id"])
+        flash("We couldn't save your profile photo. Please try again.", "error")
+        return redirect(url_for("settings"))
     if previous and previous != filename:
-        storage.delete(storage.profile_key(user["id"], _avatar_ext(previous)))
-    storage.save(
-        storage.profile_key(user["id"], extension),
-        uploaded.stream.read(),
-        user_id=user["id"],
-        filename=filename,
-        content_type=uploaded.mimetype,
-    )
-    db.update_user(user["id"], {"avatar_path": filename})
+        try:
+            storage.delete(storage.profile_key(user["id"], _avatar_ext(previous)))
+        except Exception:
+            app.logger.exception("Could not clean up replaced profile photo for user %s", user["id"])
+            flash("Your new photo was saved, but we couldn't clean up the previous photo.", "error")
+            return redirect(url_for("settings"))
     flash("Profile photo updated.", "success")
     return redirect(url_for("settings"))
+
+
+@app.errorhandler(RequestEntityTooLarge)
+def handle_request_too_large(error):
+    if request.path == "/settings/avatar":
+        flash("That image is larger than 5 MB. Please choose a smaller file.", "error")
+        return redirect(url_for("settings"))
+    return error
 
 
 def _avatar_ext(filename):
@@ -1869,9 +1958,19 @@ def api_drive_preview(resource_id):
             for chunk in resp.iter_content(chunk_size=65536):
                 if chunk:
                     yield chunk
-        return Response(stream_with_context(generate()), mimetype=mime, headers={"Content-Disposition": f"inline; filename=\"{(result.get('name') or 'file').replace('\"','')}\""})
+        safe_name = secure_filename(result.get("name") or "preview") or "preview"
+        return Response(
+            stream_with_context(generate()),
+            mimetype=mime,
+            headers={
+                "Content-Disposition": f'inline; filename="{safe_name}"',
+                "Content-Security-Policy": "sandbox; default-src 'none'; object-src 'none'; base-uri 'none'",
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "no-store",
+            },
+        )
     except google_drive.DriveError as exc:
-        code = 401 if exc.reauth else 400
+        code = 401 if exc.reauth else (exc.status or 400)
         return jsonify({"ok": False, "error": str(exc)}), code
     except Exception:
         app.logger.exception("Google Drive preview failed")

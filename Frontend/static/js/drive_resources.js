@@ -27,6 +27,7 @@
   const previewDownload = document.getElementById('drive-preview-download');
   const previewClose = document.getElementById('drive-preview-close');
   let previewObjectUrl = null;
+  const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '';
 
   function setStatus(msg, isError) {
     if (!statusEl) return;
@@ -37,7 +38,11 @@
   function fmtBytes(n){ if(n===null||n===undefined||n==='') return ''; const x=Number(n); if(!isFinite(x)) return ''; const u=['B','KB','MB','GB']; let i=0,v=x; while(v>=1024&&i<u.length-1){v/=1024;i++;} return `${v.toFixed(v>=10||i===0?0:1)} ${u[i]}`; }
 
   async function api(url, opts={}){
-    const res = await fetch(url, {headers:{'Accept':'application/json', ...(opts.headers||{})}, credentials:'same-origin', ...opts});
+    const headers = {'Accept':'application/json', ...(opts.headers||{})};
+    if (!['GET', 'HEAD', 'OPTIONS'].includes((opts.method || 'GET').toUpperCase())) {
+      headers['X-CSRF-Token'] = csrfToken;
+    }
+    const res = await fetch(url, {...opts, headers, credentials:'same-origin'});
     const data = await res.json().catch(()=>({ok:false,error:'Unexpected server response.'}));
     if(!res.ok || data.ok===false){ const err = new Error(data.error || 'Request failed.'); err.reauth = data.reauth; throw err; }
     return data;
@@ -119,7 +124,7 @@
     fd.append('semester', semEl?.value || 'General');
     uploadBtn.disabled = true; if(progressEl) progressEl.style.display='block'; setStatus('Uploading to your Google Drive…');
     try {
-      const res = await fetch('/api/drive/upload', {method:'POST', body:fd, credentials:'same-origin'});
+      const res = await fetch('/api/drive/upload', {method:'POST', body:fd, credentials:'same-origin', headers:{'X-CSRF-Token':csrfToken}});
       const data = await res.json().catch(()=>({ok:false,error:'Upload failed.'}));
       if(!res.ok || data.ok===false) throw new Error(data.error || 'Upload failed.');
       if(fileEl) fileEl.value=''; if(descEl) descEl.value='';
