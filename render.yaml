@@ -9,7 +9,7 @@ services:
     runtime: python
     plan: free
     buildCommand: cd Backend && pip install -r requirements.txt
-    startCommand: cd Backend && gunicorn app:app --bind 0.0.0.0:$PORT --workers 2
+    startCommand: cd Backend && gunicorn app:app --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 180 --graceful-timeout 45
     healthCheckPath: /
     envVars:
       # Render Python runtime version. Python 3.14 lacks psycopg2-binary
@@ -38,6 +38,10 @@ services:
       # Create an API key in Google Cloud, restrict it by HTTP referrer to
       # https://<your-app>.onrender.com/* and to the Google Picker API.
       - key: GOOGLE_PICKER_API_KEY
+        sync: false
+      # Optional max size (in bytes) per Google Drive upload. Defaults to
+      # 26214400 (25 MB). Leave unset to use the default.
+      - key: GOOGLE_DRIVE_MAX_UPLOAD_BYTES
         sync: false
       # Paste your Neon connection string here in the Render dashboard
       # (Set "Value" -> "needs manual value") and click "Save".

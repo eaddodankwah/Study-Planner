@@ -67,7 +67,7 @@
                 </div>
                 {% else %}
                 <div class="form-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:.75rem;margin-bottom:1rem;">
-                    <div class="form-field"><label class="form-label" for="drive-file">Upload file</label><input id="drive-file" type="file"></div>
+                    <div class="form-field"><label class="form-label" for="drive-file">Upload file</label><input id="drive-file" type="file" accept="{{ google_drive_accept or '.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.odt,.ods,.odp,.txt,.md,.markdown,.csv,.json,.png,.jpg,.jpeg,.gif,.webp,.bmp,.mp3,.mp4,.zip' }}"><small class="text-muted">Max {{ google_drive_max_upload_mb or 25 }} MB per file. PDF, Office, OpenDocument, text/Markdown/CSV, images, MP3/MP4, ZIP.</small></div>
                     <div class="form-field"><label class="form-label" for="drive-category">Category</label>
                         <select id="drive-category" class="form-input">
                             {% for c in drive_categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
@@ -150,7 +150,7 @@
                 <p class="text-muted">No legacy materials uploaded yet.</p>
                 {% endif %}
             </section>
-            <script>window.__DRIVE_CONFIG__ = {{ {'connected': google_drive_connected, 'configured': google_drive_configured, 'pickerApiKey': google_drive_picker_key, 'clientId': google_client_id, 'appId': google_drive_app_id, 'scope': google_drive_scope} | tojson }};</script>
+            <script>window.__DRIVE_CONFIG__ = {{ {'connected': google_drive_connected, 'configured': google_drive_configured, 'pickerApiKey': google_drive_picker_key, 'clientId': google_client_id, 'appId': google_drive_app_id, 'scope': google_drive_scope, 'maxUploadBytes': google_drive_max_upload_bytes or 26214400} | tojson }};</script>
             <script src="{{ url_for('static', filename='js/drive_resources.js') }}"></script>
             {% endif %}
 

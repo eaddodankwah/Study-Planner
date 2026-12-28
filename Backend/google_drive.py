@@ -12,7 +12,6 @@ import base64
 import hashlib
 import hmac
 import json
-import mimetypes
 import os
 import secrets
 import time
@@ -36,7 +35,12 @@ DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
 SCOPES = ["openid", "email", "profile", DRIVE_SCOPE]
 
 # Exact MIME allow-list; broad text/image prefixes would admit active formats
-# such as HTML and SVG.
+# such as HTML and SVG, so dangerous types are also explicitly denied below.
+MIME_ALIASES = {
+    "application/csv": "text/csv",
+    "text/x-markdown": "text/markdown",
+    "application/x-zip-compressed": "application/zip",
+}
 ALLOWED_MIME_TYPES = {
     "application/pdf",
     "application/msword",
@@ -51,25 +55,84 @@ ALLOWED_MIME_TYPES = {
     "application/json",
     "application/zip",
     "application/x-zip-compressed",
+    "application/csv",
     "text/plain",
     "text/markdown",
+    "text/x-markdown",
     "text/csv",
     "image/png",
     "image/jpeg",
     "image/gif",
     "image/webp",
+    "image/bmp",
     "video/mp4",
+    "audio/mp4",
+    "audio/mpeg",
 }
+# Canonical extension -> stored MIME. Used to fall back when browsers send an
+# empty MIME or application/octet-stream (common on Windows for .md/.csv/.json).
+EXTENSION_MIME_TYPES = {
+    "pdf": "application/pdf",
+    "doc": "application/msword",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "ppt": "application/vnd.ms-powerpoint",
+    "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "xls": "application/vnd.ms-excel",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "odt": "application/vnd.oasis.opendocument.text",
+    "odp": "application/vnd.oasis.opendocument.presentation",
+    "ods": "application/vnd.oasis.opendocument.spreadsheet",
+    "txt": "text/plain",
+    "md": "text/markdown",
+    "markdown": "text/markdown",
+    "csv": "text/csv",
+    "json": "application/json",
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "gif": "image/gif",
+    "webp": "image/webp",
+    "bmp": "image/bmp",
+    "mp4": "video/mp4",
+    "mp3": "audio/mpeg",
+    "zip": "application/zip",
+}
+ALLOWED_UPLOAD_EXTENSIONS = set(EXTENSION_MIME_TYPES)
+DANGEROUS_MIME_TYPES = {
+    "text/html",
+    "application/xhtml+xml",
+    "image/svg+xml",
+    "text/xml",
+    "application/xml",
+    "application/javascript",
+    "text/javascript",
+    "application/x-javascript",
+}
+ALLOWED_UPLOAD_ACCEPT = ",".join("." + ext for ext in EXTENSION_MIME_TYPES)
+UPLOAD_TYPE_DESCRIPTION = (
+    "PDF, Word, PowerPoint, Excel, OpenDocument (.odt/.ods/.odp), TXT, Markdown, CSV, JSON, "
+    "images (PNG/JPG/GIF/WebP/BMP), MP3, MP4, and ZIP"
+)
 PREVIEW_MIME_TYPES = {
     "application/pdf",
     "text/plain",
+    "text/markdown",
     "text/csv",
+    "application/json",
     "image/png",
     "image/jpeg",
     "image/gif",
     "image/webp",
+    "image/bmp",
+    "video/mp4",
+    "audio/mp4",
+    "audio/mpeg",
 }
 MAX_UPLOAD_BYTES = int(os.environ.get("GOOGLE_DRIVE_MAX_UPLOAD_BYTES", str(25 * 1024 * 1024)))
+# Resumable, chunked upload for larger files so a transient network hiccup or a
+# slow connection does not restart an entire multi-megabyte multipart POST.
+RESUMABLE_UPLOAD_THRESHOLD = 5 * 1024 * 1024
+RESUMABLE_CHUNK_BYTES = 8 * 1024 * 1024  # must be a multiple of 256 KiB
 RESOURCE_CATEGORIES = ["Lecture Notes", "Textbooks", "Past Questions", "Assignments", "Personal Notes", "Other Resources"]
 
 
@@ -443,6 +506,71 @@ def _drive_headers(access_token):
     return {"Authorization": f"Bearer {access_token}", "Accept": "application/json"}
 
 
+def _drive_error_details(resp):
+    payload = _json(resp)
+    msg = None
+    reason = ""
+    if isinstance(payload, dict):
+        err = payload.get("error")
+        if isinstance(err, dict):
+            msg = err.get("message")
+            errors = err.get("errors")
+            if isinstance(errors, list) and errors and isinstance(errors[0], dict):
+                reason = errors[0].get("reason") or ""
+        elif isinstance(err, str):
+            msg = err
+    return msg, reason
+
+
+def _raise_for_drive_response(resp):
+    """Map a non-2xx Drive HTTP response to a specific, actionable DriveError."""
+    status = resp.status_code
+    if status < 400:
+        return
+    msg, reason = _drive_error_details(resp)
+    if status == 401:
+        raise DriveError("Google Drive authorization expired. Please reconnect.", status=401, code=reason, reauth=True)
+    if status == 403:
+        if reason == "storageQuotaExceeded":
+            raise DriveError(
+                "Your Google Drive storage is full. Free up space in Google Drive and try again.",
+                status=403, code=reason,
+            )
+        if reason in {
+            "userRateLimitExceeded", "rateLimitExceeded", "dailyLimitExceeded",
+            "quotaExceeded", "sharingRateLimitExceeded",
+        }:
+            raise DriveError(
+                "Google Drive rate limit reached. Please wait a minute and try again.",
+                status=429, code=reason,
+            )
+        if reason == "insufficientFilePermissions":
+            raise DriveError(
+                "Study Planner cannot write to that Google Drive folder. Upload into a Study Planner "
+                "course folder or reconnect Google Drive.",
+                status=403, code=reason,
+            )
+        if reason == "insufficientPermissions":
+            raise DriveError(
+                "Google Drive permission was denied. Please reconnect with the required access.",
+                status=403, code=reason, reauth=True,
+            )
+        detail = msg or reason
+        suffix = f" ({detail})" if detail else ""
+        raise DriveError(f"Google Drive request was not allowed{suffix}.", status=403, code=reason)
+    if status == 404:
+        raise DriveError(
+            msg or "The Google Drive file or folder was not found.",
+            status=404, code="not_found",
+        )
+    if status == 429:
+        raise DriveError(
+            "Google Drive rate limit reached. Please try again shortly.",
+            status=429, code=reason or "rate_limited",
+        )
+    raise DriveError(msg or f"Google Drive request failed ({status}).", status=status, code=reason or None)
+
+
 def drive_request(method, url, access_token, *, params=None, json_body=None, data=None, headers=None, timeout=30):
     h = _drive_headers(access_token)
     if headers:
@@ -451,32 +579,7 @@ def drive_request(method, url, access_token, *, params=None, json_body=None, dat
         resp = requests.request(method, url, headers=h, params=params, json=json_body, data=data, timeout=timeout)
     except requests.RequestException as exc:
         raise DriveError(f"Could not reach Google Drive: {exc}") from exc
-    if resp.status_code == 401:
-        raise DriveError("Google Drive authorization expired. Please reconnect.", status=401, reauth=True)
-    if resp.status_code == 403:
-        payload = _json(resp)
-        reason = ""
-        try:
-            reason = payload["error"]["errors"][0].get("reason", "")
-        except Exception:
-            pass
-        if reason in {"insufficientPermissions", "forbidden"}:
-            raise DriveError("Google Drive permission was denied. Please reconnect with the required access.", status=403, reauth=True)
-        raise DriveError("Google Drive request was not allowed.", status=403, code=reason)
-    if resp.status_code == 404:
-        raise DriveError("The Google Drive file or folder was not found.", status=404, code="not_found")
-    if resp.status_code == 429:
-        raise DriveError("Google Drive rate limit reached. Please try again shortly.", status=429, code="rate_limited")
-    if resp.status_code >= 400:
-        payload = _json(resp)
-        msg = None
-        if isinstance(payload, dict):
-            err = payload.get("error")
-            if isinstance(err, dict):
-                msg = err.get("message")
-            elif isinstance(err, str):
-                msg = err
-        raise DriveError(msg or f"Google Drive request failed ({resp.status_code}).", status=resp.status_code)
+    _raise_for_drive_response(resp)
     if resp.status_code == 204 or not resp.content:
         return {}
     return _json(resp)
@@ -517,7 +620,106 @@ def drive_ensure_folder(name, access_token, *, parent_id=None):
     return created, True
 
 
+def drive_upload_resumable(access_token, *, filename, content, mime_type, parent_id):
+    """Upload via Google Drive resumable sessions with per-chunk retries."""
+    size = len(content)
+    fields = "id,name,mimeType,size,modifiedTime,webViewLink,thumbnailLink,parents"
+    session_url = None
+    last_exc = None
+    for attempt in range(3):
+        headers = _drive_headers(access_token)
+        headers.update({
+            "Content-Type": "application/json; charset=UTF-8",
+            "X-Upload-Content-Type": mime_type,
+            "X-Upload-Content-Length": str(size),
+        })
+        try:
+            resp = requests.post(
+                f"{DRIVE_UPLOAD_API}/files",
+                headers=headers,
+                params={"uploadType": "resumable", "fields": fields},
+                json={"name": filename, "parents": [parent_id]},
+                timeout=30,
+            )
+        except requests.RequestException as exc:
+            last_exc = exc
+            if attempt < 2:
+                time.sleep(min(2 ** (attempt + 1), 8))
+                continue
+            raise DriveError(f"Could not reach Google Drive to start the upload: {exc}") from exc
+        if resp.status_code in (200, 201):
+            session_url = resp.headers.get("Location") or resp.headers.get("location")
+            if session_url:
+                break
+        if resp.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+            time.sleep(min(2 ** (attempt + 1), 8))
+            continue
+        _raise_for_drive_response(resp)
+        raise DriveError("Google Drive did not start a resumable upload session.", status=resp.status_code)
+    if not session_url:
+        raise DriveError("Google Drive did not return an upload session URL.", status=502) from last_exc
+
+    offset = 0
+    # Safety bound prevents an infinite loop if a server misbehaves on empty polls.
+    max_iterations = (size // 262144) + 20
+    iterations = 0
+    while True:
+        iterations += 1
+        if iterations > max_iterations:
+            raise DriveError("The Google Drive upload did not finish cleanly. Please try again.")
+        chunk_end = min(offset + RESUMABLE_CHUNK_BYTES, size)
+        chunk = content[offset:chunk_end]
+        if chunk_end > offset:
+            content_range = f"bytes {offset}-{chunk_end - 1}/{size}"
+        else:
+            content_range = f"bytes */{size}"
+        headers = _drive_headers(access_token)
+        headers.update({
+            "Content-Type": mime_type,
+            "Content-Length": str(len(chunk)),
+            "Content-Range": content_range,
+        })
+        resp = None
+        for attempt in range(4):
+            try:
+                resp = requests.put(session_url, headers=headers, data=chunk, timeout=120)
+            except requests.RequestException:
+                resp = None
+            # PUT of a byte range is idempotent, so transient 5xx/429/network errors are safe to retry.
+            if resp is not None and resp.status_code not in (429, 500, 502, 503, 504):
+                break
+            if attempt < 3:
+                time.sleep(min(2 ** (attempt + 1), 8))
+        if resp is None:
+            raise DriveError(
+                "Could not reach Google Drive while uploading the file. Check your internet connection and try again."
+            )
+        if resp.status_code == 308:
+            next_offset = chunk_end
+            range_header = resp.headers.get("Range") or resp.headers.get("range") or ""
+            if range_header.startswith("bytes="):
+                try:
+                    last_byte = int(range_header.split("=", 1)[1].split("-", 1)[1])
+                    if offset <= last_byte < chunk_end:
+                        next_offset = last_byte + 1
+                except (ValueError, IndexError):
+                    pass
+            offset = next_offset
+            continue
+        if resp.status_code in (200, 201):
+            return _json(resp)
+        _raise_for_drive_response(resp)
+
+
 def drive_upload_bytes(access_token, *, filename, content, mime_type, parent_id):
+    if len(content) >= RESUMABLE_UPLOAD_THRESHOLD:
+        return drive_upload_resumable(
+            access_token,
+            filename=filename,
+            content=content,
+            mime_type=mime_type,
+            parent_id=parent_id,
+        )
     boundary = "sp-" + uuid.uuid4().hex
     metadata = json.dumps({"name": filename, "parents": [parent_id]}).encode("utf-8")
     body = (
@@ -628,6 +830,23 @@ def get_folder_record(user_id, *, folder_type, course_code=None, category=None, 
     return db._query_one(q, tuple(params))
 
 
+def _cached_child_folder(user_id, rec, expected_parent_id):
+    if not rec:
+        return None
+    rec_parent = rec.get("parent_google_id")
+    if rec_parent and rec_parent != expected_parent_id:
+        # Its parent folder was recreated (e.g. a new root), so this cached ID
+        # points into an old hierarchy. Drop the cache row and re-resolve.
+        db._execute("DELETE FROM drive_folders WHERE id=? AND user_id=?", (rec["id"], user_id))
+        return None
+    return {"id": rec["google_folder_id"], "name": rec["folder_name"]}
+
+
+def _clear_cached_child_folders(user_id):
+    """Forget cached non-root Drive folder IDs in our DB (never touches Drive)."""
+    db._execute("DELETE FROM drive_folders WHERE user_id=? AND folder_type <> 'root'", (user_id,))
+
+
 def ensure_course_category_folder(user_id, access_token, *, course, category, academic_year="", semester=""):
     row = get_connection(user_id)
     if not row:
@@ -657,34 +876,30 @@ def ensure_course_category_folder(user_id, access_token, *, course, category, ac
     cat = category if category in RESOURCE_CATEGORIES else "Other Resources"
 
     year_rec = get_folder_record(user_id, folder_type="year", academic_year=year)
-    if year_rec:
-        year_folder = {"id": year_rec["google_folder_id"], "name": year_rec["folder_name"]}
-    else:
+    year_folder = _cached_child_folder(user_id, year_rec, root_id)
+    if not year_folder:
         year_folder, _ = drive_ensure_folder(_safe_name(year), access_token, parent_id=root_id)
         upsert_folder_record(user_id, row["id"], year_folder["id"], year_folder.get("name") or year, "year", root_id, academic_year=year)
     parent = year_folder["id"]
 
     sem_rec = get_folder_record(user_id, folder_type="semester", academic_year=year, semester=sem)
-    if sem_rec:
-        sem_folder = {"id": sem_rec["google_folder_id"], "name": sem_rec["folder_name"]}
-    else:
+    sem_folder = _cached_child_folder(user_id, sem_rec, parent)
+    if not sem_folder:
         sem_folder, _ = drive_ensure_folder(_safe_name(sem), access_token, parent_id=parent)
         upsert_folder_record(user_id, row["id"], sem_folder["id"], sem_folder.get("name") or sem, "semester", parent, academic_year=year, semester=sem)
     parent = sem_folder["id"]
 
     course_rec = get_folder_record(user_id, folder_type="course", academic_year=year, semester=sem, course_code=course_code)
+    course_folder = _cached_child_folder(user_id, course_rec, parent)
     course_folder_name = _safe_name(course_code or course_title)
-    if course_rec:
-        course_folder = {"id": course_rec["google_folder_id"], "name": course_rec["folder_name"]}
-    else:
+    if not course_folder:
         course_folder, _ = drive_ensure_folder(course_folder_name, access_token, parent_id=parent)
         upsert_folder_record(user_id, row["id"], course_folder["id"], course_folder.get("name") or course_folder_name, "course", parent, academic_year=year, semester=sem, course_id=course.get("id"), course_code=course_code)
     parent = course_folder["id"]
 
     cat_rec = get_folder_record(user_id, folder_type="category", academic_year=year, semester=sem, course_code=course_code, category=cat)
-    if cat_rec:
-        cat_folder = {"id": cat_rec["google_folder_id"], "name": cat_rec["folder_name"]}
-    else:
+    cat_folder = _cached_child_folder(user_id, cat_rec, parent)
+    if not cat_folder:
         cat_folder, _ = drive_ensure_folder(_safe_name(cat), access_token, parent_id=parent)
         upsert_folder_record(user_id, row["id"], cat_folder["id"], cat_folder.get("name") or cat, "category", parent, academic_year=year, semester=sem, course_id=course.get("id"), course_code=course_code, category=cat)
     return {"id": cat_folder["id"], "name": cat_folder.get("name") or cat, "academic_year": year, "semester": sem, "course_code": course_code, "category": cat}
@@ -822,15 +1037,28 @@ def update_resource_fields(user_id, resource_id, **fields):
     return get_resource(user_id, resource_id)
 
 
-def allowed_upload(filename, mime_type):
-    mt = (mime_type or "").lower().strip()
+def resolve_upload_mime_type(filename, mime_type):
+    """Return the safe MIME to upload with, or "" if the file is not allowed.
+
+    Handles MIME parameters ("; charset=utf-8") and browsers reporting
+    application/octet-stream for vetted extensions like .md/.csv/.json.
+    """
+    raw_mt = (mime_type or "").split(";", 1)[0].lower().strip()
+    mt = MIME_ALIASES.get(raw_mt, raw_mt)
+    if raw_mt in DANGEROUS_MIME_TYPES or mt in DANGEROUS_MIME_TYPES:
+        return ""
     ext = (os.path.splitext(filename or "")[1] or "").lower().lstrip(".")
-    if ext and ext not in {"pdf","ppt","pptx","doc","docx","xls","xlsx","txt","md","csv","png","jpg","jpeg","gif","webp","mp4","zip","json"}:
-        return False
-    if not mt:
-        guessed = mimetypes.guess_type(filename or "")[0]
-        mt = (guessed or "").lower()
-    return mt in ALLOWED_MIME_TYPES
+    if ext:
+        if ext not in ALLOWED_UPLOAD_EXTENSIONS:
+            return ""
+        if mt and mt != "application/octet-stream" and mt not in ALLOWED_MIME_TYPES:
+            return ""
+        return EXTENSION_MIME_TYPES[ext]
+    return mt if mt in ALLOWED_MIME_TYPES else ""
+
+
+def allowed_upload(filename, mime_type):
+    return bool(resolve_upload_mime_type(filename, mime_type))
 
 
 def upload_resource(user_id, *, course, file_storage, category, description="", academic_year="", semester=""):
@@ -843,12 +1071,26 @@ def upload_resource(user_id, *, course, file_storage, category, description="", 
         raise DriveError("The selected file is empty.")
     if len(content) > MAX_UPLOAD_BYTES:
         raise DriveError(f"File is too large. Max size is {MAX_UPLOAD_BYTES // (1024*1024)} MB.")
-    mime_type = (file_storage.mimetype or mimetypes.guess_type(filename)[0] or "application/octet-stream").lower()
-    if not allowed_upload(filename, mime_type):
-        raise DriveError("That file type is not allowed.")
+    mime_type = resolve_upload_mime_type(filename, file_storage.mimetype)
+    if not mime_type:
+        raise DriveError(f"That file type is not supported. Allowed types: {UPLOAD_TYPE_DESCRIPTION}.")
     access = get_access_token(user_id)
-    folder = ensure_course_category_folder(user_id, access, course=course, category=category, academic_year=academic_year, semester=semester)
-    meta = drive_upload_bytes(access, filename=filename, content=content, mime_type=mime_type, parent_id=folder["id"])
+    folder = None
+    meta = None
+    for attempt in range(2):
+        try:
+            folder = ensure_course_category_folder(user_id, access, course=course, category=category, academic_year=academic_year, semester=semester)
+            meta = drive_upload_bytes(access, filename=filename, content=content, mime_type=mime_type, parent_id=folder["id"])
+            break
+        except DriveError as exc:
+            # A cached folder ID may point to a folder deleted directly in Drive.
+            # Clear our DB cache for non-root folders and resolve fresh once.
+            if exc.status == 404 and attempt == 0:
+                _clear_cached_child_folders(user_id)
+                continue
+            raise
+    if folder is None or meta is None:
+        raise DriveError("Upload failed. Please try again.")
     return upsert_resource(
         user_id, row["id"],
         google_file_id=meta["id"],

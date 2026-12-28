@@ -115,6 +115,12 @@
   async function upload(){
     const f = fileEl && fileEl.files && fileEl.files[0];
     if(!f){ setStatus('Choose a file to upload.', true); return; }
+    const maxBytes = Number(cfg.maxUploadBytes || 25 * 1024 * 1024);
+    if(!f.size){ setStatus('The selected file is empty (0 bytes).', true); return; }
+    if(maxBytes && f.size > maxBytes){
+      setStatus(`File is too large (${fmtBytes(f.size)}). Maximum upload size is ${fmtBytes(maxBytes)}.`, true);
+      return;
+    }
     const fd = new FormData();
     fd.append('file', f);
     fd.append('course_code', courseCode);
@@ -122,11 +128,22 @@
     fd.append('description', descEl?.value || '');
     fd.append('academic_year', yearEl?.value || term || 'General');
     fd.append('semester', semEl?.value || 'General');
-    uploadBtn.disabled = true; if(progressEl) progressEl.style.display='block'; setStatus('Uploading to your Google Drive…');
+    uploadBtn.disabled = true; if(progressEl) progressEl.style.display='block';
+    setStatus(`Uploading "${f.name}" (${fmtBytes(f.size)}) to your Google Drive…`);
     try {
-      const res = await fetch('/api/drive/upload', {method:'POST', body:fd, credentials:'same-origin', headers:{'X-CSRF-Token':csrfToken}});
-      const data = await res.json().catch(()=>({ok:false,error:'Upload failed.'}));
-      if(!res.ok || data.ok===false) throw new Error(data.error || 'Upload failed.');
+      let res;
+      try {
+        res = await fetch('/api/drive/upload', {method:'POST', body:fd, credentials:'same-origin', headers:{'X-CSRF-Token':csrfToken}});
+      } catch (netErr) {
+        throw new Error('Network error while uploading. Check your internet connection and try again.');
+      }
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      const data = ct.includes('application/json') ? await res.json().catch(()=>({})) : {};
+      if (res.status === 413) throw new Error(data.error || `File is too large. Maximum upload size is ${fmtBytes(maxBytes)}.`);
+      if (res.status === 502 || res.status === 503 || res.status === 504) {
+        throw new Error(data.error || 'The server took too long to respond or is restarting. Please try the upload again.');
+      }
+      if(!res.ok || data.ok===false) throw new Error(data.error || `Upload failed (HTTP ${res.status}). Please try again.`);
       if(fileEl) fileEl.value=''; if(descEl) descEl.value='';
       setStatus('Uploaded to Google Drive.');
       await load();
